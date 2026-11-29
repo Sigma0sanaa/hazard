@@ -102,8 +102,33 @@ def test_climatology_fill():
     print("ok test_climatology_fill")
 
 
+def test_anomalies():
+    """z and VCI against hand values; a cell with no climatology is "normal" (z 0, VCI 0.5)."""
+    clim = FEAT.climatology("qa", range(2001, 2004))  # February 0.1, 0.2, 0.3 from test_climatology_fill
+    x = np.full((C.NY, C.NX), 0.3, np.float32)
+    x[2, 2] = 5.0                                   # a wild value is clipped
+    sd = float(np.std([0.1, 0.2, 0.3]))
+    a, _ = FEAT.transform(x, x, 2, {**FEAT.LEGACY, "veg": "qa", "ndvi": "z"}, clim)
+    assert abs(a[5, 5] - 0.1 / sd) < 1e-2 and a[2, 2] == FEAT.Z_CLIP and a[0, 0] == 0.0
+    v, _ = FEAT.transform(x, x, 2, {**FEAT.LEGACY, "veg": "qa", "ndvi": "vci"}, clim)
+    assert abs(v[5, 5] - 1.0) < 1e-2 and v[2, 2] == 1.0 and v[0, 0] == 0.5
+    x[5, 5] = 0.2
+    v, _ = FEAT.transform(x, x, 2, {**FEAT.LEGACY, "veg": "qa", "ndvi": "vci"}, clim)
+    assert abs(v[5, 5] - 0.5) < 1e-2
+    flat = {k: np.zeros_like(c) for k, c in clim.items()}  # sd 0 and max = min: the floors keep it finite
+    a, _ = FEAT.transform(x, x, 2, {**FEAT.LEGACY, "veg": "qa", "ndvi": "z"}, flat)
+    v, _ = FEAT.transform(x, x, 2, {**FEAT.LEGACY, "veg": "qa", "ndvi": "vci"}, flat)
+    assert np.isfinite(a).all() and np.isfinite(v).all()
+    gap = np.full((C.NY, C.NX), np.nan, np.float32)  # fill=const: a gap is "normal", not an NDVI of 0.1
+    a, _ = FEAT.transform(gap, gap, 2, {**FEAT.LEGACY, "veg": "qa", "ndvi": "z"}, clim)
+    v, _ = FEAT.transform(gap, gap, 2, {**FEAT.LEGACY, "veg": "qa", "ndvi": "vci"}, clim)
+    assert np.all(a == 0.0) and np.all(v == 0.5)
+    print("ok test_anomalies")
+
+
 if __name__ == "__main__":
     test_legacy_is_unchanged()
     test_choice_and_override()
     test_qa_cache_is_separate()
     test_climatology_fill()
+    test_anomalies()

@@ -5,7 +5,7 @@ model.json without a "features" entry is read with the legacy values, so changin
 calibrate.py is run again and writes the new entry next to its new coefficients. For an experiment the environment
 variable HAZARD_FEATURES overrides the choices, e.g.
 
-    HAZARD_FEATURES="veg=qa,fill=clim" python calibrate.py dust
+    HAZARD_FEATURES="veg=qa,fill=clim,ndvi=z" python calibrate.py dust
 
     veg    v1     cache veg/: monthly NDVI median and STI maximum, no quality or snow mask (legacy)
            qa     cache veg_qa/: pixels with BRDF_Albedo_Band_Mandatory_Quality <= 1 in bands 1, 2, 6, 7 and
@@ -13,6 +13,11 @@ variable HAZARD_FEATURES overrides the choices, e.g.
     fill   const  missing NDVI 0.1, missing STI 1.2 (legacy)
            clim   missing values from the cell's own median of that calendar month over the baseline years 2001-2020;
                   the constants stay only where a cell has no value in any year (lakes, permanent snow)
+    ndvi   raw    NDVI itself (legacy)
+           z      the cell's own z-score of that calendar month, (NDVI - mean) / max(sd, 0.01), clipped to +-3: the
+                  logic of the dzud summer term (pipeline/dzud.py, n_mu / n_sd)
+           vci    Vegetation Condition Index (Kogan 1995) of the cell and month, (NDVI - min) / (max - min), 0..1
+                  (Kogan's 0..100 divided by 100, so the coefficient has the size of the raw NDVI one)
 
 The monthly climatology is kept in model_veg_<veg>.npz, written by `python calibrate.py vegclim`, because the daily
 job holds only the last two months of the cache.
@@ -26,10 +31,11 @@ import common as C
 import load as L
 
 HERE = os.path.dirname(__file__)
-LEGACY = dict(veg="v1", fill="const")
-CHOICES = dict(veg=("v1", "qa"), fill=("const", "clim"))
+LEGACY = dict(veg="v1", fill="const", ndvi="raw")
+CHOICES = dict(veg=("v1", "qa"), fill=("const", "clim"), ndvi=("raw", "z", "vci"))
 NDVI_FILL, STI_FILL = 0.1, 1.2      # the legacy constants, kept as the last resort where a cell has no climatology
 BASELINE = range(2001, 2021)        # the dzud summer term uses the same 20 years
+SD_FLOOR, Z_CLIP = 0.01, 3.0        # as SD_FLOOR["ndvi"] and CLIP of pipeline/dzud.py
 CACHE_DIR = dict(v1="veg", qa="veg_qa")
 
 
@@ -138,19 +144,30 @@ def stored_climatology(version):
 
 
 def needs_climatology(f):
-    return f["fill"] == "clim"
+    return f["fill"] == "clim" or f["ndvi"] != "raw"
 
 
 def transform(ndvi, sti, m, f, clim=None):
     """The model inputs of calendar month m (1..12) from the raw grids, under the choices f.
     clim: a climatology (climatology()); None reads the stored one when the choices need it."""
     n, t = np.array(ndvi, np.float32), np.array(sti, np.float32)
-    if needs_climatology(f):
-        clim = clim if clim is not None else stored_climatology(f["veg"])
+    if needs_climatology(f) and clim is None:
+        clim = stored_climatology(f["veg"])
+    if f["fill"] == "clim":
         n = np.where(np.isfinite(n), n, clim["ndvi_med"][m - 1])
         t = np.where(np.isfinite(t), t, clim["sti_med"][m - 1])
-    n = np.where(np.isfinite(n), n, NDVI_FILL)
+    unknown = ~np.isfinite(n)  # no value and nothing to fill from: an anomaly calls it normal, not 0.1
+    n = np.where(unknown, NDVI_FILL, n)
     t = np.where(np.isfinite(t), t, STI_FILL)
+    k = m - 1
+    if f["ndvi"] == "z":
+        mu, sd = clim["ndvi_mu"][k], clim["ndvi_sd"][k]
+        ok = np.isfinite(mu) & np.isfinite(sd) & ~unknown
+        n = np.where(ok, np.clip((n - np.where(ok, mu, 0.0)) / np.maximum(np.where(ok, sd, 1.0), SD_FLOOR), -Z_CLIP, Z_CLIP), 0.0)
+    elif f["ndvi"] == "vci":
+        lo, hi = clim["ndvi_min"][k], clim["ndvi_max"][k]
+        ok = np.isfinite(lo) & np.isfinite(hi) & ~unknown
+        n = np.where(ok, np.clip((n - np.where(ok, lo, 0.0)) / np.maximum(np.where(ok, hi - lo, 1.0), SD_FLOOR), 0.0, 1.0), 0.5)
     return n.astype(np.float32), t.astype(np.float32)
 
 
