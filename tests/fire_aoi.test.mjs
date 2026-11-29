@@ -1,6 +1,6 @@
 /* The burned area check of a chosen area (js/aoi/fire.js): periods, MODIS day windows and severity classes, each on a
  * case worked out by hand. check() is plain JavaScript so it also runs in a browser where Node is not installed. */
-import { CLASSES, burnWindow, classOf, fireBands, periods, scaleFor } from "../js/aoi/fire.js";
+import { CLASSES, NIR_BANDS, burnWindow, classOf, fireBands, landCoverItem, nbrQuery, periods, rbr, scaleFor } from "../js/aoi/fire.js";
 import { modisTiles } from "../js/aoi/stac.js";
 
 export function check() {
@@ -31,6 +31,29 @@ export function check() {
   yes("no data is 255", classOf(NaN) === 255);
   yes("seven classes in order", CLASSES.length === 7 && CLASSES.every((c, i) => !i || c.from === CLASSES[i - 1].to));
   yes("20 m up to 500 km2, 40 m up to 2,000, then 60 m", scaleFor(500) === 20 && scaleFor(1500) === 40 && scaleFor(4000) === 60);
+
+  // NBR from B08 or B8A, harmonized for processing baseline 04.00 (+1000 on every band)
+  const s2 = (b) => ({ properties: { "s2:processing_baseline": b } });
+  yes("B08 is the default", nbrQuery(s2("05.10")).expression === "(B08*1.0-B12)/(B08*1.0+B12-2000)");
+  yes("B8A with the baseline offset", nbrQuery(s2("05.10"), "B8A").expression === "(B8A*1.0-B12)/(B8A*1.0+B12-2000)");
+  yes("B8A before baseline 04.00", nbrQuery(s2("03.01"), "B8A").expression === "(B8A*1.0-B12)/(B8A*1.0+B12)");
+  let threw = false;
+  try { nbrQuery(s2("05.10"), "B05"); } catch { threw = true; }
+  yes("other bands are refused", threw && NIR_BANDS.join() === "B08,B8A");
+
+  // RBR = dNBR / (NBR_pre + 1.001), Parks et al. (2014)
+  yes("RBR of dNBR 0.2 on NBR_pre 0.3", Math.abs(rbr(0.2, 0.3) - 0.2 / 1.301) < 1e-12);
+  yes("RBR stays finite at NBR_pre = -1", Number.isFinite(rbr(0.1, -1)) && Math.abs(rbr(0.1, -1) - 100) < 1e-9);
+  yes("RBR of a cloud pixel is NaN", Number.isNaN(rbr(NaN, 0.2)) && Number.isNaN(rbr(0.2, NaN)));
+  yes("RBR keeps the sign and the order of dNBR on one NBR_pre", rbr(-0.1, 0.2) < 0 && rbr(0.3, 0.2) > rbr(0.2, 0.2));
+
+  // MCD12Q1: the latest year not after the fire, else the latest there is
+  const lc = (y, t) => ({ id: `${y}-${t}`, properties: { start_datetime: `${y}-01-01T00:00:00Z` } });
+  const items = [lc(2021, "a"), lc(2022, "a"), lc(2022, "b"), lc(2023, "a")];
+  yes("land cover of the fire year", landCoverItem(items, 2022).map((i) => i.id).join() === "2022-a,2022-b");
+  yes("land cover of a later fire: the latest year", landCoverItem(items, 2026).map((i) => i.id).join() === "2023-a");
+  yes("land cover before every file: the one there is", landCoverItem([lc(2023, "a")], 2019).length === 1);
+  yes("no land cover file", landCoverItem([], 2022).length === 0);
 
   // MODIS sinusoidal tiles: western Dornod is h25v04, eastern Dornod h26v04
   const tiles = (b) => modisTiles(b).map((x) => `h${x.h}v${String(x.v).padStart(2, "0")}`).join();
