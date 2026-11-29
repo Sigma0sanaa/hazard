@@ -18,6 +18,7 @@ Flood has too few recorded events to fit, so it uses per-cell return periods ins
 checked against the Global Flood Database.
 
     python calibrate.py prep | vegclim | fire | dust | flood
+    python calibrate.py compare    held-out AUC/CSI/Brier of the vegetation variants and the ablations, into compare.json
     HAZARD_FEATURES="veg=qa,fill=clim" python calibrate.py dust    (vegetation choices: pipeline/features.py)
 """
 import datetime as dt
@@ -208,6 +209,15 @@ def fire_features(y, ok, s_static, s_weight, spi, feat, clim=None):
     return dates, snow, fs, S, G
 
 
+def fire_features_G(y, dates, ok, f, clim=None):
+    """The greenness column of fire_features alone, for another choice of vegetation input."""
+    months = np.array([d.month for d in dates])
+    G = np.empty((len(dates), int(ok.sum())), np.float32)
+    for m in sorted(set(months)):
+        G[months == m] = ndvi_prev(y, int(m), f, clim)[ok]
+    return G
+
+
 def ndvi_prev(y, m, f=None, clim=None):
     """Greenness of the month before, as the model takes it (features.py): the current month is not complete yet in
     near real time. f: feature choices, None gives the legacy ones; clim: climatology, None the stored one."""
@@ -319,6 +329,17 @@ def dust_features(y, ok, s, f):
     return d2, sd >= SNOW_CM, w, sm, N, T, np.broadcast_to(s["lc_barren"][ok], w.shape)
 
 
+def dust_features_NT(y, d2, ok, f, clim=None):
+    """The NDVI and STI columns of dust_features alone, for another choice of vegetation input."""
+    months = np.array([d.month for d in d2])
+    N = np.empty((len(d2), int(ok.sum())), np.float32)
+    T = np.empty_like(N)
+    for m in sorted(set(months)):
+        n, t = FEAT.inputs(y, int(m), f, clim)
+        N[months == m], T[months == m] = n[ok], t[ok]
+    return N, T
+
+
 def dust_design(w, sm, n, t, bare):
     ex = np.maximum(w - 6.0, 0.0)  # 6 m/s: lowest dust-prone wind already used by this project
     return np.column_stack([np.ones(w.size), w.ravel() / 10, ex.ravel() / 10, sm.ravel() * 5, n.ravel() * 3, t.ravel(), bare.ravel(), (ex * bare).ravel() / 10])
@@ -376,6 +397,183 @@ def dust():
     D, Y, base1 = dust_collect(list(DUST_TRAIN) + list(DUST_TEST), ok, s, feat)
     b1 = logistic_fit(dust_design(*D.T), Y, np.where(Y > 0, 1.0, 20.0))
     save_model("dust", dict(beta=b1.tolist(), base=base1, verification=v, u_model=u_model, aai_event=AAI_EVENT, features=feat, beta_test_split=b.tolist()))
+
+
+# ------------------------------------------------- comparison and ablation
+VARIANTS = ("veg=v1,fill=const,ndvi=raw", "veg=qa,fill=const,ndvi=raw", "veg=qa,fill=clim,ndvi=raw",
+            "veg=qa,fill=clim,ndvi=z", "veg=qa,fill=clim,ndvi=vci")
+FIRE_COLS = ("1", "FWI", "S", "G", "FWI*S", "FWI*G")
+FIRE_STEPS = {"S": [0, 2], "S+FWI": [0, 1, 2, 4], "S+FWI+NDVI": [0, 1, 2, 3, 4, 5]}
+DUST_COLS = ("1", "wind", "excess", "soil water", "NDVI", "STI", "bare", "excess*bare")
+DUST_SETS = {"all": list(range(8)), "no NDVI": [0, 1, 2, 3, 5, 6, 7], "no STI": [0, 1, 2, 3, 4, 6, 7],
+             "no NDVI, no STI": [0, 1, 2, 3, 6, 7]}
+
+
+def variants():
+    """Feature sets to compare: HAZARD_COMPARE="veg=v1;veg=qa,fill=clim" or the default list."""
+    text = os.environ.get("HAZARD_COMPARE")
+    out = []
+    for v in (text.split(";") if text else VARIANTS):
+        f = dict(FEAT.LEGACY)
+        f.update(FEAT.parse(v))
+        out.append(f)
+    return out
+
+
+def name(f):
+    return ",".join(f"{k}={f[k]}" for k in FEAT.LEGACY)
+
+
+class Hist:
+    """Score histograms of event and non-event cell-days, one row per test year, for verify()."""
+
+    def __init__(self):
+        self.p, self.n = [], []
+
+    def add(self, sc, ev, non):
+        self.p.append(np.bincount(sc[ev], minlength=101))
+        self.n.append(np.bincount(sc[non], minlength=101))
+
+    def result(self, base, label, b, names):
+        v, u_model, _ = verify(np.array(self.p), np.array(self.n), base, label)
+        v["u_model"] = None if u_model is None else round(u_model, 2)
+        v["beta"] = dict(zip(names, np.round(b, 3).tolist()))
+        return v
+
+
+def score(X, b, base, shape, snow):
+    sc = np.rint(lift_score(predict(X, b), base)).astype(int).reshape(shape)
+    sc[snow] = 0
+    return sc
+
+
+def compare_fire(vs):
+    """Held-out 2018-2025 of each vegetation variant, fitted on the same sampled rows of 2001-2017, and the stepwise
+    table susceptibility only -> + FWI -> + NDVI (on the first variant). Climatologies from the training years only."""
+    s, ok = mongolia()
+    neg_rate = 0.01
+    spi = monthly_spi([y - 2001 for y in FIRE_TRAIN])
+    S0, w0 = susceptibility(s, ok, FIRE_TRAIN, fire_counts(FIRE_TRAIN))
+    clims = {f["veg"]: FEAT.climatology(f["veg"], FIRE_TRAIN) for f in vs if FEAT.needs_climatology(f)}
+    rows_p, rows_n, total_cells, total_pos = [], [], 0, 0
+    for y in FIRE_TRAIN:
+        dates, snow, fs, S, _ = fire_features(y, ok, S0, w0, spi, FEAT.LEGACY)
+        Gs = [fire_features_G(y, dates, ok, f, clims.get(f["veg"])) for f in vs]
+        obs = L.obs_year("fire", y, dates)[:, ok]
+        hit = (obs > 0) & np.isfinite(obs)
+        total_cells += hit.size
+        total_pos += int(hit.sum())
+        p = hit & ~snow
+        n = ~snow & ~hit & (rng.random(hit.shape) < neg_rate)
+        rows_p.append(np.column_stack([fs[p], S[p]] + [G[p] for G in Gs]))
+        rows_n.append(np.column_stack([fs[n], S[n]] + [G[n] for G in Gs]))
+        print("compare fire, training", y, flush=True)
+    Rp, Rn, base = np.concatenate(rows_p), np.concatenate(rows_n), total_pos / total_cells
+    yv = np.r_[np.ones(len(Rp)), np.zeros(len(Rn))]
+    wv = np.r_[np.ones(len(Rp)), np.full(len(Rn), 1 / neg_rate)]
+    R = np.vstack([Rp, Rn])
+    full = FIRE_STEPS["S+FWI+NDVI"]
+    fits = {}  # (variant index, step) -> coefficients
+    for j in range(len(vs)):
+        X = fire_design(R[:, 0], R[:, 1], R[:, 2 + j])
+        for step, cols in (FIRE_STEPS.items() if j == 0 else [("S+FWI+NDVI", full)]):
+            fits[j, step] = logistic_fit(X[:, cols], yv, wv)
+    hist = {k: Hist() for k in fits}
+    for y in FIRE_TEST:  # one year at a time: the design of a whole year is a few hundred MB
+        dates, snow, fs, S, _ = fire_features(y, ok, S0, w0, spi, FEAT.LEGACY)
+        obs = L.obs_year("fire", y, dates)[:, ok]
+        hit = (obs > 0) & np.isfinite(obs)
+        for j, f in enumerate(vs):
+            X = fire_design(fs, S, fire_features_G(y, dates, ok, f, clims.get(f["veg"])))
+            for (jj, step), b in fits.items():
+                if jj == j:
+                    hist[jj, step].add(score(X[:, FIRE_STEPS[step]], b, base, fs.shape, snow), hit, ~hit)
+        print("compare fire, test", y, flush=True)
+    out = dict(period=f"{FIRE_TEST[0]}-{FIRE_TEST[-1]}", base=base, variants={}, steps={})
+    for (j, step), h in hist.items():
+        v = h.result(base, "MODIS FIRMS", fits[j, step], [FIRE_COLS[c] for c in FIRE_STEPS[step]])
+        if step == "S+FWI+NDVI":
+            out["variants"][name(vs[j])] = v
+        if j == 0:
+            out["steps"][step] = v
+    return out
+
+
+def compare_dust(vs):
+    """Held-out 2024-2026 March-May of each vegetation variant, and of each with NDVI, STI or both left out
+    (all refitted on the same rows of 2019-2023)."""
+    s, ok = mongolia()
+    clims = {f["veg"]: FEAT.climatology(f["veg"]) for f in vs if FEAT.needs_climatology(f)}
+    D, Y, n_all, n_ev = [], [], 0, 0
+    for y in DUST_TRAIN:
+        f0 = dust_features(y, ok, s, FEAT.LEGACY)
+        if f0 is None:
+            continue
+        d2, snow, w, sm, _, _, B = f0
+        a = L.aai_anomaly(y, d2)[:, ok]
+        seen = np.isfinite(a)
+        ev = seen & (a >= AAI_EVENT)
+        n_all += int(seen.sum())
+        n_ev += int(ev.sum())
+        keep = seen & ~snow & (ev | (rng.random(ev.shape) < 0.05))
+        NT = [dust_features_NT(y, d2, ok, f, clims.get(f["veg"])) for f in vs]
+        D.append(np.column_stack([w[keep], sm[keep], B[keep]] + [x[keep] for N, T in NT for x in (N, T)]))
+        Y.append(ev[keep].astype(float))
+        print("compare dust, training", y, flush=True)
+    R, Y, base = np.concatenate(D), np.concatenate(Y), n_ev / max(n_all, 1)
+    wts = np.where(Y > 0, 1.0, 20.0)
+    fits = {}
+    for j in range(len(vs)):
+        X = dust_design(R[:, 0], R[:, 1], R[:, 3 + 2 * j], R[:, 4 + 2 * j], R[:, 2])
+        for label, cols in DUST_SETS.items():
+            fits[j, label] = logistic_fit(X[:, cols], Y, wts)
+    hist = {k: Hist() for k in fits}
+    for y in DUST_TEST:
+        f0 = dust_features(y, ok, s, FEAT.LEGACY)
+        if f0 is None:
+            continue
+        d2, snow, w, sm, _, _, B = f0
+        a = L.aai_anomaly(y, d2)[:, ok]
+        seen = np.isfinite(a)
+        ev = seen & (a >= AAI_EVENT)
+        for j, f in enumerate(vs):
+            N, T = dust_features_NT(y, d2, ok, f, clims.get(f["veg"]))
+            X = dust_design(w, sm, N, T, B)
+            for label, cols in DUST_SETS.items():
+                hist[j, label].add(score(X[:, cols], fits[j, label], base, w.shape, snow), ev, seen & ~ev)
+        print("compare dust, test", y, flush=True)
+    out = dict(period=f"{DUST_TEST[0]}-{DUST_TEST[-1]}, 3-5", base=base, variants={})
+    for j, f in enumerate(vs):
+        res = {label: hist[j, label].result(base, "Sentinel-5P TROPOMI AAI anomaly ≥ 1", fits[j, label], [DUST_COLS[c] for c in cols])
+               for label, cols in DUST_SETS.items()}
+        res["delta_auc"] = {k: round(res["all"]["auc"] - res[k]["auc"], 3) for k in DUST_SETS if k != "all"}
+        out["variants"][name(f)] = res
+    return out
+
+
+def compare():
+    """Writes pipeline/compare.json and prints the tables; model.json and the model files are not touched.
+    HAZARD_COMPARE_ONLY=fire or dust runs one of the two."""
+    vs = variants()
+    only = os.environ.get("HAZARD_COMPARE_ONLY")
+    out = {}
+    if only in (None, "", "fire"):
+        out["fire"] = compare_fire(vs)
+    if only in (None, "", "dust"):
+        out["dust"] = compare_dust(vs)
+    p = os.path.join(HERE, "compare.json")
+    json.dump(out, open(p, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
+    for h, r in out.items():
+        print(f"\n{h}: held-out {r['period']}\n| variant | AUC [95%] | CSI | Brier |\n|---|---|---|---|")
+        for k, v in r["variants"].items():
+            v = v.get("all", v)
+            print(f"| {k} | {v['auc']} [{v['auc_ci'][0]}-{v['auc_ci'][1]}] | {v['csi']} | {v['brier']} |")
+        for k, v in r.get("steps", {}).items():
+            print(f"| step {k} | {v['auc']} [{v['auc_ci'][0]}-{v['auc_ci'][1]}] | {v['csi']} | {v['brier']} |")
+        if h == "dust":
+            for k, v in r["variants"].items():
+                print(k, "ΔAUC when left out:", v["delta_auc"], "| coefficients:", v["all"]["beta"])
+    print("written", p)
 
 
 # -------------------------------------------------------------- vegetation
@@ -506,4 +704,4 @@ def table(a, b, step=4):
 
 
 if __name__ == "__main__":
-    dict(prep=prep, fire=fire, dust=dust, flood=flood, uinput=uinput, vegclim=vegclim)[sys.argv[1]]()
+    dict(prep=prep, fire=fire, dust=dust, flood=flood, uinput=uinput, vegclim=vegclim, compare=compare)[sys.argv[1]]()

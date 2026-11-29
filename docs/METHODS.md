@@ -366,3 +366,34 @@ not an observation; every frame of the view and of the video says so. Design: `d
 * **Video.** The browser's MediaRecorder records a canvas holding the 3D picture, the title, the local time, the
   legend and the "model run, not an observation, not an official warning" line: MP4 where the browser supports it,
   otherwise WebM.
+
+## Vegetation inputs of the national fire and dust models (2026-11-29)
+
+The fire and dust models read MODIS MCD43A4 NDVI and STI (b6/b7) of the month before. `pipeline/features.py` now
+offers three choices next to the original ones. A section of `model.json` without a `features` entry keeps the
+original inputs, so none of this changes a score until the models are refitted:
+
+| Choice | Original (legacy) | New |
+|---|---|---|
+| `veg` | `v1`: every pixel, NDVI median, STI **maximum** | `qa`: pixels whose `BRDF_Albedo_Band_Mandatory_Quality` is 0 (full inversion) or 1 (magnitude inversion) in bands 1, 2, 6 and 7; no snow (NDSI_snow = (b4 − b6)/(b4 + b6) ≤ 0.4, Hall et al. 1995); b7 > 0. NDVI and STI both **medians**, masked at the native 463 m and averaged onto the 0.1° cell (`fetch_obs.py veg_qa`) |
+| `fill` | `const`: missing NDVI 0.1, STI 1.2 | `clim`: the cell's own median of that calendar month, 2001–2020 (`model_veg_<veg>.npz`, `calibrate.py vegclim`); 0.1/1.2 only where a cell has no year at all |
+| `ndvi` | `raw` | `z`: the cell's z-score of the month, (NDVI − mean)/max(sd, 0.01), clipped to ±3 (the dzud summer-term logic); `vci`: (NDVI − min)/(max − min) of the cell and month (Kogan 1995), 0–1 |
+
+In the held-out fire test the climatology comes from the training years 2001–2017 only, so the test years stay unseen.
+The dzud summer term follows the product its grids were made from (`n_veg` in `model_dzud.npz`).
+
+**Comparison and ablation.** `python pipeline/calibrate.py compare` fits every variant on the same sampled rows and
+scores the same held-out days (fire 2018–2025, dust 2024–2026 March–May), with:
+
+* fire: the stepwise table susceptibility only (`[1, S]`) → + FWI (`[1, FWI, S, FWI·S]`) → + NDVI (the full model);
+* dust: each variant refitted with NDVI, STI, or both left out, as ΔAUC = AUC(all) − AUC(without), and the named
+  coefficients, to see whether NDVI, soil water and bare ground get the signs physics expects (more vegetation,
+  wetter soil: less dust; more bare ground: more dust).
+
+It writes `pipeline/compare.json` and leaves `model.json` and the model files alone.
+
+**Not measured yet.** The review environment that wrote this code has no Earth Engine login and no cache, so the
+comparison has not been run and no number is given here. The original published figures stay those of `model.json`
+(fire AUC 0.900 [0.880–0.911], susceptibility alone 0.883, FWI alone 0.668; dust AUC 0.687 [0.623–0.721],
+CSI 0.061, wind alone 0.631). The code was run end to end only on a small synthetic grid, which checks that it works,
+not what it gives over Mongolia.
