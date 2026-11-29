@@ -31,6 +31,11 @@ var APP = {
   slopeMax: 5,          // degrees
   minPixels: 8,         // smallest group of flood pixels kept
   opticalDays: 3,       // Sentinel-2 within this many days of the radar image confirms water
+  // Optical water (2026-11-29): MNDWI above the Otsu limit of the area, kept within [mndwiMin, mndwiMax] (mndwiMin is
+  // the old fixed 0, so the limit can only be stricter: on an area without water Otsu splits the dry land), and NIR
+  // B8 reflectance at most nirMax (the NIR test of the MODIS snow algorithm: MNDWI is the snow index NDSI, so snow
+  // passes it). The bounds and otsuMinPixels are guards set here, not fitted values.
+  mndwiFixed: 0, mndwiMin: 0, mndwiMax: 0.5, otsuMinPixels: 500, nirMax: 0.11,
   fwdet: { slope: 0.5, iterations: 10, kernel: 5 }  // FwDET-GEE v2.1 settings of FwDET2p1_GEE.txt
 };
 
@@ -121,15 +126,43 @@ function opticalCandidates(region, date) {
     });
 }
 
-/** New open water seen by Sentinel-2 on the clearest day: MNDWI above 0, cloud and permanent water removed. */
-function opticalWater(region, candidates) {
+/** The clearest Sentinel-2 day: its MNDWI, the clear and non-permanent pixels, and the bright (NIR > nirMax) ones.
+ * Scene class 11 (snow) is removed with the clouds by clearMask. */
+function opticalDay(region, candidates) {
   var best = ee.Image(candidates.sort('clear_share', false).first());
   var t = best.date();
   var day = candidates.filterDate(t.advance(-1, 'hour'), t.advance(1, 'hour')).mosaic();
   var clear = clearMask(day);
-  var water = day.normalizedDifference(['B3', 'B11']).gt(0).and(clear).and(PERMANENT.not());
-  return { water: water.rename('optical').clip(region), clear: clear.clip(region), date: t, share: best.get('clear_share') };
+  return {
+    mndwi: day.normalizedDifference(['B3', 'B11']).rename('mndwi').clip(region),
+    use: clear.and(PERMANENT.not()).clip(region),
+    bright: day.select('B8').gt(APP.nirMax * 10000).clip(region),   // S2_SR_HARMONIZED: reflectance x 10000, no offset
+    clear: clear.clip(region), date: t, share: best.get('clear_share')
+  };
 }
+
+/** Otsu (1979) limit from ee.Reducer.fixedHistogram rows [lower edge, count], as js/aoi/flood.js (mndwiLimit): the middle
+ * of the run of equal best cuts, kept within the bounds; the fixed limit when too few pixels are clear. */
+function otsuLimit(rows) {
+  var counts = (rows || []).map(function (r) { return r[1]; }), width = rows && rows.length > 1 ? rows[1][0] - rows[0][0] : 0;
+  var total = 0, sum = 0, k;
+  for (k = 0; k < counts.length; k++) { total += counts[k]; sum += k * counts[k]; }
+  if (total < APP.otsuMinPixels) return { value: APP.mndwiFixed, otsu: null, source: 'few' };
+  var w0 = 0, s0 = 0, bestVar = 0, first = -1, last = -1;
+  for (k = 0; k < counts.length - 1; k++) {
+    w0 += counts[k]; s0 += k * counts[k];
+    var w1 = total - w0;
+    if (!w0 || !w1) continue;
+    var m0 = s0 / w0, m1 = (sum - s0) / w1, v = w0 * w1 * (m0 - m1) * (m0 - m1);
+    if (v > bestVar * (1 + 1e-12)) { bestVar = v; first = last = k; } else if (first >= 0 && v >= bestVar * (1 - 1e-12) && last === k - 1) last = k;
+  }
+  if (first < 0) return { value: APP.mndwiFixed, otsu: null, source: 'flat' };
+  var otsu = rows[Math.floor((first + last) / 2)][0] + width;   // upper edge of the last bin of the dry class
+  var value = Math.min(APP.mndwiMax, Math.max(APP.mndwiMin, otsu));
+  return { value: value, otsu: otsu, source: value === otsu ? 'otsu' : 'bounded' };
+}
+
+function f1(both, seen, optical) { return seen + optical > 0 ? 2 * both / (seen + optical) : null; }
 
 /** FwDET-GEE v2.1 (GPL-2.0), ported from FwDET2p1_GEE.txt. Depth in metres inside the flood layer. */
 function fwdet(floodLayer, region) {
@@ -361,25 +394,40 @@ function compute(region, dates, orbit, scale, km2, depthOn, notes) {
     downloads.push(['Үерийн давхарга (GeoTIFF, 1 = үер, 2 = хот дахь үер)', floodCode, scale]);
     if (n.optical_n > 0) {
       status.setValue('Тооцоолж байна… (Sentinel-2-оор шалгаж байна)');
-      var o = opticalWater(region, candidates);
-      map.addLayer(o.water.selfMask(), { palette: ['ffff00'] }, 'Sentinel-2 дээрх шинэ ус', false);
-      var confirmed = floodRural.updateMask(o.water);
-      map.addLayer(confirmed, { palette: ['00a651'] }, 'Sentinel-2-оор батлагдсан үер');
-      var sums = ee.Dictionary({
-        date: o.date.format('YYYY-MM-dd'),
-        share: o.share,
-        seen: area.updateMask(floodRural.mask()).updateMask(o.clear).reduceRegion({ reducer: ee.Reducer.sum(), geometry: region, scale: scale, maxPixels: 1e10, tileScale: 4 }).get('area'),
-        optical: area.updateMask(o.water.and(BUILT.not())).reduceRegion({ reducer: ee.Reducer.sum(), geometry: region, scale: scale, maxPixels: 1e10, tileScale: 4 }).get('area'),
-        both: area.updateMask(confirmed.mask()).reduceRegion({ reducer: ee.Reducer.sum(), geometry: region, scale: scale, maxPixels: 1e10, tileScale: 4 }).get('area')
-      });
-      sums.evaluate(function (s, err3) {
-        if (err3) return fail(plainError(err3));
-        lines.push('Sentinel-2 (' + s.date + ', талбайн ' + Math.round(100 * (s.share || 0)) + '% нь үүлгүй): шинэ ус ' + fmt(s.optical, 2) + ' км²');
-        lines.push('Радарын үерийн батлагдсан хувь: ' + pct(s.both, s.seen) + ' (үүлгүй хэсэгт)');
-        lines.push('Sentinel-2-ийн уснаас радар илрүүлсэн хувь: ' + pct(s.both, s.optical));
-        if ((s.share || 0) < 0.5) lines.push('Sentinel-2 зураг үүлтэй тул баталгаажуулалт найдвар муутай.');
-        showResults(lines.concat(notes), []);
-        finish(region, flood, depthOn, lines, notes, downloads);
+      var o = opticalDay(region, candidates);
+      var sumOf = function (img) { return area.updateMask(img).reduceRegion({ reducer: ee.Reducer.sum(), geometry: region, scale: scale, maxPixels: 1e10, tileScale: 4 }).get('area'); };
+      o.mndwi.updateMask(o.use).reduceRegion({ reducer: ee.Reducer.fixedHistogram(-1, 1, 256), geometry: region, scale: scale, maxPixels: 1e10, tileScale: 4 }).get('mndwi').evaluate(function (hist, errH) {
+        if (errH) return fail(plainError(errH));
+        var limit = otsuLimit(hist);
+        var water = o.mndwi.gt(limit.value).and(o.bright.not()).and(o.use).rename('optical');
+        var fixed = o.mndwi.gt(APP.mndwiFixed).and(o.use);
+        map.addLayer(water.selfMask(), { palette: ['ffff00'] }, 'Sentinel-2 дээрх шинэ ус', false);
+        var confirmed = floodRural.updateMask(water);
+        map.addLayer(confirmed, { palette: ['00a651'] }, 'Sentinel-2-оор батлагдсан үер');
+        var sums = ee.Dictionary({
+          date: o.date.format('YYYY-MM-dd'),
+          share: o.share,
+          seen: sumOf(floodRural.mask().and(o.clear)),
+          optical: sumOf(water.and(BUILT.not())),
+          both: sumOf(confirmed.mask()),
+          opticalFixed: sumOf(fixed.and(BUILT.not())),
+          bothFixed: sumOf(floodRural.mask().and(fixed)),
+          nirDropped: sumOf(o.mndwi.gt(limit.value).and(o.bright).and(o.use))
+        });
+        sums.evaluate(function (s, err3) {
+          if (err3) return fail(plainError(err3));
+          lines.push('Sentinel-2 (' + s.date + ', талбайн ' + Math.round(100 * (s.share || 0)) + '% нь үүлгүй): шинэ ус ' + fmt(s.optical, 2) + ' км²');
+          lines.push('Радарын үерийн батлагдсан хувь: ' + pct(s.both, s.seen) + ' (үүлгүй хэсэгт)');
+          lines.push('Sentinel-2-ийн уснаас радар илрүүлсэн хувь: ' + pct(s.both, s.optical));
+          lines.push(limit.source === 'otsu' ? 'MNDWI-ийн босго ' + fmt(limit.value, 2) + ': энэ талбайн гистограмаас Otsu-гийн аргаар.'
+            : limit.source === 'bounded' ? 'MNDWI-ийн босго ' + fmt(limit.value, 2) + ': Otsu ' + fmt(limit.otsu, 2) + ' гарсныг ' + APP.mndwiMin + '–' + APP.mndwiMax + '-д хязгаарласан.'
+              : 'MNDWI-ийн босго ' + fmt(limit.value, 2) + ': үүлгүй пиксел цөөн тул тогтмол босго.');
+          if (s.nirDropped > 0.005) lines.push('NIR (B8) > ' + APP.nirMax + ' тул ус биш гэж хассан (цас, тод хөрс байж болно): ' + fmt(s.nirDropped, 2) + ' км²');
+          lines.push('Радар ба Sentinel-2-ийн тохирол F1: ' + fmt(f1(s.both || 0, s.seen || 0, s.optical || 0), 2) + ' (хуучин MNDWI > 0, NIR шалгалтгүй дүрмээр ' + fmt(f1(s.bothFixed || 0, s.seen || 0, s.opticalFixed || 0), 2) + ')');
+          if ((s.share || 0) < 0.5) lines.push('Sentinel-2 зураг үүлтэй тул баталгаажуулалт найдвар муутай.');
+          showResults(lines.concat(notes), []);
+          finish(region, flood, depthOn, lines, notes, downloads);
+        });
       });
     } else {
       lines.push('Радарын зургаас ±' + APP.opticalDays + ' хоногт Sentinel-2 зураг олдсонгүй: үр дүн баталгаажаагүй.');

@@ -50,6 +50,10 @@ export function initFloodBox({ box, map, t, getBox, geeUrl, viewer = null, onRes
       out.push(fill(t("fa_r_s2"), { d: r.optical.date, p: Math.round(100 * r.optical.share), v: km(r.sums.optical) }));
       out.push(fill(t("fa_r_conf"), { v: pct(r.sums.both, r.sums.seen) }));
       out.push(fill(t("fa_r_det"), { v: pct(r.sums.both, r.sums.optical) }));
+      const L = r.optical.limit, f2 = (x) => (x === null || x === undefined ? "—" : x.toFixed(2));
+      out.push(fill(t(L.source === "otsu" ? "fa_r_lim_otsu" : L.source === "bounded" ? "fa_r_lim_bounded" : "fa_r_lim_fixed"), { v: f2(L.value), o: f2(L.otsu) }));
+      if (r.optical.nirDropped > 0.005) out.push(fill(t("fa_r_nir"), { v: km(r.optical.nirDropped) }));
+      out.push(fill(t("fa_r_cmp"), { f: f2(r.sums.f1), g: f2(r.sums.f1Fixed), v: km(r.sums.opticalFixed) }));
       if (r.optical.share < 0.5) out.push(t("fa_r_cloudy"));
     } else out.push(t("fa_r_nos2"));
     out.push(fill(t("fa_r_grid"), { a: Math.round(r.km2), s: r.scale, th: r.threshold.toFixed(2) }));
@@ -166,6 +170,8 @@ export function initFloodBox({ box, map, t, getBox, geeUrl, viewer = null, onRes
         ...(r.s2water ? [{ name: "s2_new_water", about: t("dd_b_s2"), data: Float32Array.from(r.s2water, (v, i) => (r.s2clear[i] ? v : -9999)) }] : []),
       ],
       meta: { radar_before_utc: b, radar_after_utc: a, orbit: r.radar.orbit, pass: r.radar.pass, threshold: r.threshold, optical_date: r.optical?.date ?? null,
+        mndwi_limit: r.optical ? +r.optical.limit.value.toFixed(4) : null, mndwi_limit_source: r.optical?.limit.source ?? null, nir_max: r.optical ? 0.11 : null,
+        f1_radar_optical: r.sums.f1 === undefined || r.sums.f1 === null ? null : +r.sums.f1.toFixed(3), f1_radar_optical_mndwi0: r.sums.f1Fixed === undefined || r.sums.f1Fixed === null ? null : +r.sums.f1Fixed.toFixed(3),
         flood_km2: +flood.toFixed(4), flood_town_km2: +r.sums.city.toFixed(4), confirmed_pct: conf, source: "Microsoft Planetary Computer: Sentinel-1 RTC, Sentinel-2 L2A, JRC GSW 1.3, ESA WorldCover 2021, Copernicus DEM GLO-30" },
       summaryEn: `Mongolia Hazard Watch: flood detailed check, radar ${b} to ${a} UTC. Radar flood ${flood.toFixed(2)} km2 (${r.sums.city.toFixed(2)} km2 in towns)${conf === null ? ", no clear Sentinel-2 image to confirm it" : `, ${conf}% of it confirmed by Sentinel-2 where clear`}. Pixel ${r.scale} m, threshold ${r.threshold.toFixed(2)}. Not an official warning.`,
       summaryHere: lineList.join(" "), lines: lineList, verdict: null,
