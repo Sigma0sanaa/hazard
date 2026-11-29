@@ -13,6 +13,11 @@
  * (Giglio et al. 2018) and FIRMS active fire. For spring fires the pre-fire image comes from the previous autumn: tests
  * in Mongolia showed that March images with snow and melt water mark large unburned areas as burned (docs/METHODS.md).
  *
+ * Added 2026-11-29: NBR from B8A as an option (B8 stays the default: the checks were made with it); the relativized
+ * burn ratio RBR = dNBR / (NBR_pre + 1.001) of Parks, S.A., Dillon, G.K. and Miller, C. (2014), Remote Sensing 6,
+ * 1827-1844, as a layer without classes; and burned land that MODIS MCD12Q1 calls grassland (IGBP 10) is reported
+ * apart, with its severity called provisional, because the Key and Benson limits were set in forest.
+ *
  * The code is written in ES5 for the Code Editor.
  */
 
@@ -21,7 +26,9 @@ var APP = {
   maxKm2: 500,       // up to this area the result is computed at 20 m (the resolution of band B12)
   hardKm2: 5000,     // above this the app refuses: the free quota of the project is shared by everyone
   burned: 0.10,      // dNBR from which land counts as burned (Key and Benson 2006, low severity)
-  maxCloud: 70       // scenes above this cloud share are left out before masking
+  maxCloud: 70,      // scenes above this cloud share are left out before masking
+  nir: 'B8',         // NIR band of NBR; B8A is the option
+  grassIgbp: 10      // MCD12Q1 LC_Type1 grassland
 };
 
 // Key and Benson (2006), dNBR as a ratio (their table uses dNBR x 1000)
@@ -48,13 +55,13 @@ function clearMask(img) {
   return scl.neq(0).and(scl.neq(3)).and(scl.neq(8)).and(scl.neq(9)).and(scl.neq(10)).and(scl.neq(11));
 }
 
-/** Median NBR of the cloud-free pixels of a period. */
-function nbr(region, start, end) {
+/** Median NBR of the cloud-free pixels of a period, from `nir` (B8 or B8A) and B12. */
+function nbr(region, start, end, nir) {
   var col = ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED')
     .filterBounds(region).filterDate(start, end)
     .filter(ee.Filter.lt('CLOUDY_PIXEL_PERCENTAGE', APP.maxCloud));
   var img = col.map(function (i) {
-    return i.updateMask(clearMask(i)).normalizedDifference(['B8', 'B12']).rename('nbr');
+    return i.updateMask(clearMask(i)).normalizedDifference([nir || APP.nir, 'B12']).rename('nbr');
   }).median().clip(region);
   return { image: img, count: col.size() };
 }
@@ -81,6 +88,12 @@ function modisBurned(region, start, end) {
     return img.updateMask(img.gte(from).and(img.lt(to)));
   });
   return burns.merge(none).max().gt(0).unmask(0).clip(region).rename('modis');
+}
+
+/** MCD12Q1 grassland (IGBP 10) of the latest year up to `end`. */
+function grassland(region, end) {
+  var lc = ee.ImageCollection('MODIS/061/MCD12Q1').filterDate('2001-01-01', end).sort('system:time_start', false).first();
+  return ee.Image(lc).select('LC_Type1').eq(APP.grassIgbp).clip(region).rename('grass');
 }
 
 function firms(region, start, end) {
@@ -162,6 +175,8 @@ panel.add(ui.Panel([ui.Label('Галын өмнө:', DATE_LABEL), beforeStart, b
 panel.add(ui.Panel([ui.Label('Галын дараа:', DATE_LABEL), afterStart, afterEnd], ui.Panel.Layout.flow('horizontal')));
 var autumn = ui.Checkbox({ label: 'Хаврын гал (3–5 сар): өмнөх зургийг өмнөх намраас (9-15 – 10-31) авах', value: true, style: { fontSize: '12.5px' } });
 panel.add(autumn);
+var nirSelect = ui.Select({ items: [{ label: 'NBR: B8 (10 м; MODIS-тэй шалгасан)', value: 'B8' }, { label: 'NBR: B8A (20 м; Landsat OLI B5-тай ойр)', value: 'B8A' }], value: APP.nir, style: { fontSize: '12.5px' } });
+panel.add(nirSelect);
 panel.add(note('Хавар галын өмнөх зураг дээр цас, хайлсан усны чийг үлдэж, шатаагүй газрыг шатсан мэт харуулдаг. Галын дараах хугацааг галаас хойш 2–30 хоногоор авахад тохиромжтой: ургамал ургаж эхлэхээр ул мөр арилна.'));
 
 var runButton = ui.Button({ label: 'Тооцоолох', style: { stretch: 'horizontal', fontWeight: 'bold' } });
@@ -172,12 +187,14 @@ var results = ui.Panel();
 panel.add(results);
 
 panel.add(heading('Анхааруулга'));
-panel.add(note('dNBR-ийн ангиллын босгыг Хойд Америкийн ойд тогтоосон. Монголын хээрийн гал ихэвчлэн "бага зэрэг шатсан" ангилалд ордог бөгөөд энэ нь галын хүч бага гэсэн үг биш: өвс бүрэн шатсан ч ногоон биомасс бага байдаг.'));
+panel.add(note('dNBR-ийн ангиллын босгыг Хойд Америкийн ойд тогтоосон. Монголын хээрийн гал ихэвчлэн "бага зэрэг шатсан" ангилалд ордог бөгөөд энэ нь галын хүч бага гэсэн үг биш: өвс бүрэн шатсан ч ногоон биомасс бага байдаг. Тиймээс MCD12Q1-ээр бэлчээр/хээр (IGBP 10) газрын гэмтлийн зэргийг түр зуурын гэж тусад нь гаргана.'));
+panel.add(note('RBR = dNBR / (NBR өмнө + 1.001) (Parks нар 2014) нь бага ургамалтай газарт dNBR-ээс тогтвортой. Монголд ангиллын босго тогтоогоогүй тул ангилалгүй давхарга болгон өгнө.'));
 panel.add(note('Шалгалт: Дорнодын гурван түймэрт (2019, 2023) Sentinel-2 ба MODIS-ийн шатсан талбайн тохирол F1 = 0.64–0.80; гал гараагүй хоёр талбайд Sentinel-2 нь 3 ба 8 км²-ийг шатсан гэж андуурсан (талбайн 1–2%). MODIS 500 м тул жижиг галыг алгасдаг.'));
 
 panel.add(heading('Эх сурвалж'));
 function link(text, url) { return ui.Label(text, { fontSize: '12px', margin: '2px 8px' }).setUrl(url); }
 panel.add(link('Key & Benson (2006), Landscape Assessment: dNBR, FIREMON, USDA RMRS-GTR-164-CD', 'https://research.fs.usda.gov/treesearch/24066'));
+panel.add(link('Parks, Dillon & Miller (2014), relativized burn ratio (RBR), Remote Sensing 6, 1827-1844', 'https://doi.org/10.3390/rs6031827'));
 panel.add(link('Giglio et al. (2018), MODIS Collection 6 burned area (MCD64A1), Remote Sensing of Environment 217', 'https://doi.org/10.1016/j.rse.2018.08.005'));
 panel.add(link('NASA FIRMS: Fire Information for Resource Management System', 'https://firms.modaps.eosdis.nasa.gov/'));
 panel.add(link('Contains modified Copernicus Sentinel data (Sentinel-2)', 'https://sentinels.copernicus.eu/'));
@@ -241,8 +258,10 @@ runButton.onClick(function () {
 
 function compute(region, dates, scale, km2, notes) {
   status.setValue('Тооцоолж байна… (Sentinel-2 зураг хайж байна)');
-  var pre = nbr(region, dates.before[0], dayAfter(dates.before[1]));
-  var post = nbr(region, dates.after[0], dayAfter(dates.after[1]));
+  var nir = nirSelect.getValue() || APP.nir;
+  if (nir !== APP.nir) notes.push('NBR-ийг ' + nir + ' ба B12-оор тооцов. MODIS-тэй харьцуулсан шалгалтыг B8-аар хийсэн.');
+  var pre = nbr(region, dates.before[0], dayAfter(dates.before[1]), nir);
+  var post = nbr(region, dates.after[0], dayAfter(dates.after[1]), nir);
   ee.Dictionary({ a: pre.count, b: post.count }).evaluate(function (c, err) {
     if (err) return fail(plainError(err));
     if (!c.a || !c.b) {
@@ -255,8 +274,10 @@ function compute(region, dates, scale, km2, notes) {
 function computeWith(region, dates, scale, km2, notes, pre, post) {
   status.setValue('Тооцоолж байна… (шатсан талбай)');
   var dnbr = pre.image.subtract(post.image).rename('dnbr');
+  var rbr = dnbr.divide(pre.image.add(1.001)).rename('rbr');
   var severity = classify(dnbr);
   var burned = dnbr.gte(APP.burned);
+  var grass = grassland(region, dayAfter(dates.after[1]));
   var modis = modisBurned(region, dates.compareFrom, dayAfter(dates.after[1]));
   var fire = firms(region, dates.compareFrom, dayAfter(dates.after[1]));
 
@@ -264,6 +285,8 @@ function computeWith(region, dates, scale, km2, notes, pre, post) {
   tools.layers().get(0).setShown(false);
   var palette = CLASSES.map(function (c) { return c.color; });
   map.addLayer(dnbr, { min: -0.2, max: 0.5, palette: ['1a9850', 'ffffff', 'd73027'] }, 'dNBR', false);
+  map.addLayer(rbr, { min: -0.2, max: 0.5, palette: ['1a9850', 'ffffff', 'd73027'] }, 'RBR (Parks 2014)', false);
+  map.addLayer(grass.selfMask(), { palette: ['c8b400'] }, 'Бэлчээр/хээр, MCD12Q1 IGBP 10 (зэрэг түр зуурын)', false);
   map.addLayer(severity, { min: 0, max: CLASSES.length - 1, palette: palette }, 'Гэмтлийн зэрэг (dNBR)');
   map.addLayer(ee.Image().byte().paint(ee.FeatureCollection(modis.selfMask().reduceToVectors({ geometry: region, scale: 500, maxPixels: 1e9 })), 1, 2),
     { palette: ['0050ff'] }, 'MODIS-ийн шатсан талбай (хүрээ)');
@@ -281,6 +304,8 @@ function computeWith(region, dates, scale, km2, notes, pre, post) {
     burned: sum(area.updateMask(burned)),
     modis: sum(area.updateMask(modis)),
     both: sum(area.updateMask(burned.and(modis))),
+    grassBurned: sum(area.updateMask(burned.and(grass))),
+    rbrMedian: rbr.updateMask(burned).reduceRegion({ reducer: ee.Reducer.median(), geometry: region, scale: scale, maxPixels: 1e10, tileScale: 4 }).get('rbr'),
     firms: sum(area.updateMask(fire.mask())),
     classes: area.addBands(severity).reduceRegion({ reducer: ee.Reducer.sum().group(1, 'severity'), geometry: region, scale: scale, maxPixels: 1e10, tileScale: 4 }).get('groups')
   });
@@ -297,10 +322,14 @@ function computeWith(region, dates, scale, km2, notes, pre, post) {
     (n.classes || []).forEach(function (g) {
       if (g.severity >= 3) lines.push('  ' + CLASSES[g.severity].name + ': ' + fmt(g.sum, 2) + ' км²');
     });
+    if (n.rbrMedian !== null && n.rbrMedian !== undefined) lines.push('RBR (Parks 2014), шатсан хэсгийн медиан: ' + fmt(n.rbrMedian, 3) + ' (ангилалгүй)');
+    if (n.grassBurned > 0) lines.push('Шатсаны ' + pct(n.grassBurned, n.burned) + ' (' + fmt(n.grassBurned, 2) + ' км²) нь MCD12Q1-ээр бэлчээр/хээр: тэнд гэмтлийн зэрэг түр зуурын (ойд тогтоосон босго хээрт дутуу үнэлдэг).');
     if (n.seen < 0.5 * km2) lines.push('Талбайн талаас илүү нь үүл, цасанд дарагдсан тул үр дүн найдвар муутай.');
     var downloads = [
       ['Гэмтлийн зэрэг (GeoTIFF, 0–6 = хүснэгтийн дараалал)', severity.clip(region), scale],
-      ['dNBR (GeoTIFF)', dnbr.toFloat().clip(region), scale]
+      ['dNBR (GeoTIFF)', dnbr.toFloat().clip(region), scale],
+      ['RBR (GeoTIFF)', rbr.toFloat().clip(region), scale],
+      ['Бэлчээр/хээр, MCD12Q1 IGBP 10 (GeoTIFF, 1 = тийм)', grass.toByte().clip(region), scale]
     ];
     showResults(lines.concat(notes), downloads);
     status.style().set('color', '1a7f37');

@@ -2,7 +2,7 @@
  * MODIS burned edge and active fires, and the download. The method is in js/aoi/fire.js. */
 import { el } from "../dom.js";
 import { drawingMark } from "../logo.js";
-import { CLASSES, FIRE, computeFire, scaleFor } from "./fire.js";
+import { CLASSES, FIRE, NIR_BANDS, computeFire, scaleFor } from "./fire.js";
 import { boxAreaKm2 } from "./raster.js";
 import { backdrop } from "./backdrop.js";
 import { geoTiff } from "../formats.js";
@@ -22,7 +22,7 @@ export function initFireBox({ box, map, t, getBox, geeUrl, viewer = null, onResu
   pane.style.zIndex = 415;
   pane.style.pointerEvents = "none";
   const st = {
-    before: [ago(45), ago(20)], after: [ago(18), ago(1)], autumn: true, running: false, status: "", error: false, result: null, overlay: null,
+    before: [ago(45), ago(20)], after: [ago(18), ago(1)], autumn: true, nir: FIRE.nir, running: false, status: "", error: false, result: null, overlay: null,
     show: { burned: true, other: false, modis: true, fire: true },
   };
 
@@ -45,6 +45,10 @@ export function initFireBox({ box, map, t, getBox, geeUrl, viewer = null, onResu
       fill(t("fi_r_fire"), { v: km(s.fire) }),
     ];
     for (let k = 3; k < CLASSES.length; k++) out.push(`  ${t("fi_c_" + CLASSES[k].key)}: ${km(s.classes[k])} км²`);
+    if (s.rbrMedian !== null && s.rbrMedian !== undefined) out.push(fill(t("fi_r_rbr"), { v: s.rbrMedian.toFixed(3) }));
+    if (r.grass && s.grassBurned > 0) out.push(fill(t("fi_r_grass"), { v: km(s.grassBurned), p: pct(s.grassBurned, s.burned), y: r.coverYear }));
+    if (!r.grass) out.push(t("fi_r_grass_none"));
+    if (r.nir !== "B08") out.push(fill(t("fi_r_nir"), { b: r.nir }));
     if (s.seen < 0.5 * r.km2) out.push(t("fi_r_cloudy"));
     if (p.spring) out.push(fill(t("fi_r_spring"), { a: p.before[0], b: p.before[1] }));
     out.push(fill(t("da_r_grid"), { d: `${p.after[0]} – ${p.after[1]}`, a: Math.round(r.km2), s: r.scale }));
@@ -82,8 +86,9 @@ export function initFireBox({ box, map, t, getBox, geeUrl, viewer = null, onResu
 
   function download() {
     const r = st.result, g = r.grid;
-    const bytes = geoTiff({ w: g.w, h: g.h, bands: [Float32Array.from(r.severity, (v) => (v === 255 ? -9999 : v)), Float32Array.from(r.dnbr, (v) => (Number.isNaN(v) ? -9999 : v))], west: g.west, north: g.north, dx: g.dx, dy: g.dy,
-      names: ["severity", "dnbr"], description: t("fi_download"), meta: { pre: r.periods.before.join("/"), post: r.periods.after.join("/"), burned_from: FIRE.burned, scale_m: r.scale, source: "Copernicus Sentinel-2 L2A, MODIS MCD64A1 and MOD14A1/MYD14A1 via Microsoft Planetary Computer" } });
+    const nd = (a) => Float32Array.from(a, (v) => (Number.isNaN(v) ? -9999 : v));
+    const bytes = geoTiff({ w: g.w, h: g.h, bands: [Float32Array.from(r.severity, (v) => (v === 255 ? -9999 : v)), nd(r.dnbr), nd(r.rbr), r.grass ? Float32Array.from(r.grass) : new Float32Array(g.w * g.h).fill(-9999)], west: g.west, north: g.north, dx: g.dx, dy: g.dy,
+      names: ["severity", "dnbr", "rbr", "grassland"], description: t("fi_download"), meta: { pre: r.periods.before.join("/"), post: r.periods.after.join("/"), burned_from: FIRE.burned, nbr_nir_band: r.nir, scale_m: r.scale, source: "Copernicus Sentinel-2 L2A, MODIS MCD64A1 and MOD14A1/MYD14A1 via Microsoft Planetary Computer" } });
     save(new Blob([bytes], { type: "image/tiff" }), `mongolia_fire_${r.periods.after[0]}.tif`);
   }
 
@@ -95,7 +100,7 @@ export function initFireBox({ box, map, t, getBox, geeUrl, viewer = null, onResu
     st.running = true; st.since = performance.now(); st.error = false; st.result = null; paint();
     const t0 = performance.now();
     try {
-      st.result = await computeFire({ box: b, before: st.before, after: st.after, autumn: st.autumn, step: (k) => { st.status = t("fi_step_" + k); render(); } });
+      st.result = await computeFire({ box: b, before: st.before, after: st.after, autumn: st.autumn, nir: st.nir, step: (k) => { st.status = t("fi_step_" + k); render(); } });
       st.status = fill(t("fa_done"), { s: Math.round((performance.now() - t0) / 1000) });
       paint();
       openView();
@@ -116,7 +121,8 @@ export function initFireBox({ box, map, t, getBox, geeUrl, viewer = null, onResu
     viewer.open({
       owner: "fire", title: `${t("dd_t_fire")} · ${r.periods.after[0]} – ${r.periods.after[1]}`, grid: r.grid, picture: () => st.canvas,
       label: (i) => {
-        const k = r.severity[i], parts = [k === 255 ? t("av_cloud") : `${t("fi_c_" + CLASSES[k].key)} (dNBR ${r.dnbr[i].toFixed(2)})`];
+        const k = r.severity[i], parts = [k === 255 ? t("av_cloud") : `${t("fi_c_" + CLASSES[k].key)} (dNBR ${r.dnbr[i].toFixed(2)}, RBR ${r.rbr[i].toFixed(2)})`];
+        if (k !== 255 && k >= 3 && r.grass?.[i]) parts.push(t("fi_l_grass"));
         if (r.modis[i]) parts.push(t("av_modis"));
         if (r.fire[i]) parts.push(t("fi_l_fire"));
         return parts.join(" · ");
@@ -148,10 +154,13 @@ export function initFireBox({ box, map, t, getBox, geeUrl, viewer = null, onResu
       classes: CLASSES.map((c, k) => ({ code: k, key: c.key, mn: t("fi_c_" + c.key), en: en("fi_c_" + c.key), color: c.color, vector: k >= 3, paint: k !== 2 })),
       bands: [
         { name: "dNBR", about: t("dd_b_dnbr"), data: Float32Array.from(r.dnbr, (v) => (Number.isNaN(v) ? -9999 : v)) },
+        { name: "RBR", about: t("dd_b_rbr"), data: Float32Array.from(r.rbr, (v) => (Number.isNaN(v) ? -9999 : v)) },
+        ...(r.grass ? [{ name: "grassland_igbp10", about: t("dd_b_grass"), data: Float32Array.from(r.grass) }] : []),
         { name: "modis_burned", about: t("dd_b_modis"), data: Float32Array.from(r.modis) },
         { name: "modis_active_fire", about: t("dd_b_fire"), data: Float32Array.from(r.fire) },
       ],
-      meta: { pre_fire: p.before.join("/"), post_fire: p.after.join("/"), spring_autumn_baseline: p.spring ? "yes" : "no", compare_from: p.compareFrom, burned_from_dNBR: FIRE.burned,
+      meta: { pre_fire: p.before.join("/"), post_fire: p.after.join("/"), spring_autumn_baseline: p.spring ? "yes" : "no", compare_from: p.compareFrom, burned_from_dNBR: FIRE.burned, nbr_nir_band: r.nir,
+        rbr_median_burned: s.rbrMedian === null ? null : +s.rbrMedian.toFixed(4), grassland_burned_km2: r.grass ? +s.grassBurned.toFixed(4) : null, land_cover: r.grass ? `MODIS MCD12Q1 ${r.coverYear} LC_Type1 = 10` : "not read",
         burned_km2: +s.burned.toFixed(4), modis_burned_km2: +s.modis.toFixed(4), burned_inside_modis_pct: inMod, cloud_km2: +cloud.toFixed(4),
         source: "Microsoft Planetary Computer: Sentinel-2 L2A, MODIS MCD64A1 and MOD14A1/MYD14A1 (collection 6.1)" },
       summaryEn: `Mongolia Hazard Watch: burned area check, pre-fire ${p.before.join(" to ")}, post-fire ${p.after.join(" to ")}. Burned ${s.burned.toFixed(2)} km2 (dNBR >= ${FIRE.burned}); MODIS burned area ${s.modis.toFixed(2)} km2${inMod === null ? "" : `, ${inMod}% of the Sentinel-2 burn inside it`}. Pixel ${r.scale} m. Not an official warning.`,
@@ -170,6 +179,8 @@ export function initFireBox({ box, map, t, getBox, geeUrl, viewer = null, onResu
       dateRow(t("fi_before"), st.before),
       dateRow(t("fi_after"), st.after),
       el("label", { class: "check" }, el("input", { type: "checkbox", checked: st.autumn, onchange: (e) => { st.autumn = e.target.checked; } }), el("span", { text: t("fi_autumn") })),
+      el("label", { class: "aoi-dates" }, el("span", { text: t("fi_nir") }),
+        el("select", { class: "field", onchange: (e) => { st.nir = e.target.value; } }, ...NIR_BANDS.map((b) => el("option", { value: b, text: t("fi_nir_" + b), selected: st.nir === b })))),
       el("button", { class: "btn aoi-run", type: "button", text: t("fa_run"), disabled: st.running, onclick: run }),
       st.running ? el("div", { class: "aoi-busy" }, drawingMark({ since: st.since, go: true }), el("p", { class: "aoi-status", role: "status", text: st.status }))
         : st.status && el("p", { class: "aoi-status" + (st.error ? " err" : ""), role: "status", text: st.status }),

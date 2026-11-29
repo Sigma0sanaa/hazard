@@ -4,7 +4,12 @@
  * new water checked with Sentinel-2 MNDWI within 3 days. Differences from the GEE App, all from the archives:
  * Sentinel-1 is the Planetary Computer's terrain-corrected RTC (gamma0) instead of GEE's sigma0, JRC Global Surface
  * Water is version 1.3 instead of 1.4, radar dB arrive in steps of 0.2 dB, and the slope is taken on the DEM at 30 m.
- * Water depth (FwDET) is not computed here; the GEE App still has it. */
+ * Water depth (FwDET) is not computed here; the GEE App still has it.
+ * Added 2026-11-29, the optical check: the MNDWI limit is set for each box by Otsu's method on the MNDWI of its clear,
+ * non-permanent pixels (bounded to 0..0.5, 0 when the box is too small or cloudy), and a pixel with NIR (B08)
+ * reflectance above 0.11 is not water. MNDWI is the same formula as the snow index NDSI, so snow passes it; scene class
+ * 11 (snow) was already removed with the clouds, and the NIR test of the MODIS snow algorithm catches snow and bright
+ * ground the scene classes miss. The fixed rule MNDWI > 0 is still computed beside it, so every run reports both. */
 import { search, passes, bandOnGrid, floatOnGrid } from "./stac.js";
 import { CLOUDY_SCL, boxAreaKm2, connectedSizes, focalMeanCircle, makeGrid, minCount, rowAreaKm2, slopeDeg } from "./raster.js";
 
@@ -13,7 +18,45 @@ import { CLOUDY_SCL, boxAreaKm2, connectedSizes, focalMeanCircle, makeGrid, minC
  * 1.98 km2 against GEE's 24.5, 1.4 and 2.6 at 1.25, and agreement with Sentinel-2 (F1) of 0.38, 0.35 and 0.21. */
 export const FLOOD = {
   maxKm2: 500, hardKm2: 5000, threshold: 1.20, smoothing: 50, permanentMonths: 10, slopeMax: 5, minPixels: 8, opticalDays: 3,
+  // optical water: MNDWI > the Otsu limit of the box, kept within [mndwiMin, mndwiMax]; mndwiMin is the old fixed limit,
+  // so the adaptive limit can only be stricter (a box with no water has a one-humped histogram, and Otsu would then
+  // split the land and call half of it water). mndwiMax and otsuMinPixels are guards set here, not fitted values.
+  mndwiFixed: 0, mndwiMin: 0, mndwiMax: 0.5, otsuMinPixels: 500, nirMax: 0.11,
 };
+
+/** Otsu (1979) limit of a 256-bin histogram: the bin edge that maximises the between-class variance. Returns the index
+ * k such that bins 0..k are one class, or -1 when every value falls in one bin. Empty bins between two humps give the
+ * same variance for every cut across the gap; the middle of that run is taken, not its first bin. */
+export function otsuBin(hist) {
+  let total = 0, sum = 0;
+  for (let i = 0; i < hist.length; i++) { total += hist[i]; sum += i * hist[i]; }
+  let w0 = 0, s0 = 0, bestVar = 0, first = -1, last = -1;
+  for (let k = 0; k < hist.length - 1; k++) {
+    w0 += hist[k]; s0 += k * hist[k];
+    const w1 = total - w0;
+    if (!w0 || !w1) continue;
+    const m0 = s0 / w0, m1 = (sum - s0) / w1, v = w0 * w1 * (m0 - m1) ** 2;
+    if (v > bestVar * (1 + 1e-12)) { bestVar = v; first = last = k; } else if (first >= 0 && v >= bestVar * (1 - 1e-12) && last === k - 1) last = k;
+  }
+  return first < 0 ? -1 : Math.floor((first + last) / 2);
+}
+
+/** MNDWI limit of a box from its MNDWI bytes (0..255 for -1..1) at the pixels `use`: Otsu within the bounds, or the
+ * fixed limit when too few pixels are clear. Returns { value, otsu, source }. */
+export function mndwiLimit(bytes, use) {
+  const hist = new Float64Array(256);
+  let n = 0;
+  for (let i = 0; i < bytes.length; i++) if (use[i] && !Number.isNaN(bytes[i])) { hist[bytes[i]]++; n++; }
+  if (n < FLOOD.otsuMinPixels) return { value: FLOOD.mndwiFixed, otsu: null, source: "few" };
+  const k = otsuBin(hist);
+  if (k < 0) return { value: FLOOD.mndwiFixed, otsu: null, source: "flat" };
+  const otsu = -1 + (k + 0.5) * 2 / 255; // the edge between byte k and k + 1
+  const value = Math.min(FLOOD.mndwiMax, Math.max(FLOOD.mndwiMin, otsu));
+  return { value, otsu, source: value === otsu ? "otsu" : "bounded" };
+}
+
+/** F1 of radar flood against optical water in the clear part: 2 both / (radar seen + optical). */
+export const f1 = (both, seen, optical) => (seen + optical > 0 ? 2 * both / (seen + optical) : null);
 
 /** 0 nothing, 1 radar flood outside towns, 2 radar flood in built-up land, 3 radar flood confirmed by Sentinel-2. */
 export const CODE = { none: 0, rural: 1, city: 2, confirmed: 3 };
@@ -48,9 +91,14 @@ async function band(g, items, query, decode) {
   return out ?? new Float32Array(g.w * g.h).fill(NaN);
 }
 
-/** MNDWI above 0 in harmonized reflectance (baseline 04.00 and later adds 1000 to both bands). */
-const waterQuery = (item) => ({
-  expression: Number(item.properties["s2:processing_baseline"]) >= 4 ? "(B03*1.0-B11)/(B03*1.0+B11-2000)>0" : "(B03*1.0-B11)/(B03*1.0+B11)>0",
+/** MNDWI in harmonized reflectance (baseline 04.00 and later adds 1000 to every band), as bytes for -1..1. */
+export const mndwiQuery = (item) => ({
+  expression: Number(item.properties["s2:processing_baseline"]) >= 4 ? "(B03*1.0-B11)/(B03*1.0+B11-2000)" : "(B03*1.0-B11)/(B03*1.0+B11)",
+  asset_as_band: "True", rescale: "-1,1",
+});
+/** NIR (B08) reflectance above FLOOD.nirMax, harmonized, as 0 and 1. */
+export const brightQuery = (item) => ({
+  expression: Number(item.properties["s2:processing_baseline"]) >= 4 ? `(B08*1.0-1000)>${FLOOD.nirMax * 10000}` : `B08*1.0>${FLOOD.nirMax * 10000}`,
   asset_as_band: "True", rescale: "0,1",
 });
 
@@ -114,19 +162,31 @@ export async function computeFlood({ box, before, after, threshold = FLOOD.thres
     }));
     const k = shares.indexOf(Math.max(...shares)), items = s2passes[k].items;
     const scl = await band(g, items, ID("SCL"), asIs);
-    let wet = null;
-    for (const it of items) wet = await bandOnGrid(g, it, waterQuery(it), (v) => (v > 0 ? 1 : 0), wet); // a true/false expression arrives as 0 and 1
-    const clear = new Uint8Array(n), s2water = new Uint8Array(n);
+    let mb = null, bright = null;
+    for (const it of items) mb = await bandOnGrid(g, it, mndwiQuery(it), asIs, mb);   // bytes 0..255 for MNDWI -1..1
+    for (const it of items) bright = await bandOnGrid(g, it, brightQuery(it), (v) => (v > 0 ? 1 : 0), bright); // true/false arrives as 0 and 1
+    const clear = new Uint8Array(n), s2water = new Uint8Array(n), fixedWater = new Uint8Array(n), use = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
       clear[i] = !Number.isNaN(scl[i]) && !CLOUDY_SCL.has(scl[i]) ? 1 : 0;
-      s2water[i] = clear[i] && wet[i] === 1 && !permanent[i] ? 1 : 0;
+      use[i] = clear[i] && !permanent[i] && !Number.isNaN(mb[i]) ? 1 : 0;
     }
-    optical = { date: day(s2passes[k].t0), share: shares[k], clear, water: s2water };
+    const limit = mndwiLimit(mb, use), toValue = (b) => -1 + b * 2 / 255;
+    let nirDropped = 0;
+    const rowKm2 = rowAreaKm2(g);
+    for (let i = 0; i < n; i++) {
+      if (!use[i]) continue;
+      const v = toValue(mb[i]);
+      fixedWater[i] = v > FLOOD.mndwiFixed ? 1 : 0;
+      const wetHere = v > limit.value;
+      if (wetHere && bright[i] === 1) nirDropped += rowKm2[Math.floor(i / g.w)];
+      s2water[i] = wetHere && bright[i] !== 1 ? 1 : 0;
+    }
+    optical = { date: day(s2passes[k].t0), share: shares[k], clear, water: s2water, fixedWater, limit, nirDropped };
   }
 
   step("numbers");
   const rowKm2 = rowAreaKm2(g), code = new Uint8Array(n);
-  const sums = { rural: 0, city: 0, seen: 0, optical: 0, both: 0, permanent: 0 };
+  const sums = { rural: 0, city: 0, seen: 0, optical: 0, both: 0, permanent: 0, opticalFixed: 0, bothFixed: 0 };
   for (let r = 0, i = 0; r < g.h; r++) for (let c = 0; c < g.w; c++, i++) {
     const a = rowKm2[r];
     code[i] = flood[i];
@@ -137,11 +197,14 @@ export async function computeFlood({ box, before, after, threshold = FLOOD.thres
       if (flood[i] === CODE.rural && optical.clear[i]) sums.seen += a;
       if (optical.water[i] && !built[i]) sums.optical += a;
       if (flood[i] === CODE.rural && optical.water[i]) { sums.both += a; code[i] = CODE.confirmed; }
+      if (optical.fixedWater[i] && !built[i]) sums.opticalFixed += a;
+      if (flood[i] === CODE.rural && optical.fixedWater[i]) sums.bothFixed += a;
     }
   }
+  if (optical) { sums.f1 = f1(sums.both, sums.seen, sums.optical); sums.f1Fixed = f1(sums.bothFixed, sums.seen, sums.opticalFixed); }
   return {
     grid: g, km2, scale, code, permanent, s2water: optical?.water ?? null, s2clear: optical?.clear ?? null, sums,
     radar: { orbit: pair.orbit, pass: pair.pass, before: pair.before.t0, after: pair.after.t0, nBefore: pair.before.items.length, nAfter: pair.after.items.length },
-    optical: optical ? { date: optical.date, share: optical.share } : null,
+    optical: optical ? { date: optical.date, share: optical.share, limit: optical.limit, nirDropped: optical.nirDropped } : null,
   };
 }

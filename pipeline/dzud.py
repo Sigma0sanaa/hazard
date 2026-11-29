@@ -23,6 +23,7 @@ import warnings
 import numpy as np
 
 import common as C
+import features as FEAT
 import load as L
 from fetch_era5 import BANDS, CACHE
 
@@ -114,9 +115,11 @@ def weather_z(acc, k, grids):
             -zscore(t, at_node(grids["t_mu"], k), at_node(grids["t_sd"], k), SD_FLOOR["t"]))
 
 
-def summer_ndvi(y):
-    """July-August NDVI of year y, or None while either month is not in the cache."""
-    a = [L.veg(y, m)[0] for m in (7, 8)]
+def summer_ndvi(y, version=None):
+    """July-August NDVI of year y, or None while either month is not in the cache. version: the vegetation cache
+    (features.py); None is the one n_mu and n_sd of model_dzud.npz were made from."""
+    version = version or (grid_veg(grids()) if os.path.exists(GRIDS) else "v1")
+    a = [FEAT.veg(y, m, version)[0] for m in (7, 8)]
     if not all(np.isfinite(v).any() for v in a):
         return None
     with warnings.catch_warnings():
@@ -252,7 +255,9 @@ def climate():
             if k in NODES:  # 29 February comes before 1 March; day 120 is not a node
                 T[w, NODES.index(k)], S[w, NODES.index(k)] = acc.mean()
         print(winter, acc.n, flush=True)
-    ndvi = np.array([summer_ndvi(y) for y in BASELINE])
+    veg = FEAT.of(FEAT.section("dzud"))["veg"]  # HAZARD_FEATURES=veg=qa tries the masked summer NDVI
+    print("summer NDVI from", veg, flush=True)
+    ndvi = np.array([summer_ndvi(y, veg) for y in BASELINE])
     soums = load_soums()
     owner, share, table = soum_of_cell(soums, cells), pasture_share(s), herds()
     years = sorted({y for (_, y), (a, _) in table.items() if a is not None})
@@ -261,7 +266,7 @@ def climate():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         np.savez_compressed(GRIDS, t_mu=half(T.mean(0)), t_sd=half(T.std(0)), s_mu=half(S.mean(0)), s_sd=half(S.std(0)),
-                            n_mu=half(np.nanmean(ndvi, 0)), n_sd=half(np.nanstd(ndvi, 0)), press=half(press), p_years=years, nodes=NODES)
+                            n_mu=half(np.nanmean(ndvi, 0)), n_sd=half(np.nanstd(ndvi, 0)), press=half(press), p_years=years, nodes=NODES, n_veg=veg)
     print("written", round(os.path.getsize(GRIDS) / 1e6, 1), "MB", "censuses", years[0], years[-1])
 
 
@@ -314,6 +319,11 @@ def grids():
     return {k: z[k] for k in z.files}
 
 
+def grid_veg(g):
+    """The vegetation cache whose summer NDVI made n_mu and n_sd ("v1" for grids written before it was recorded)."""
+    return str(g["n_veg"]) if "n_veg" in g else "v1"
+
+
 # ------------------------------------------------------------------- chance
 def to_score(p, base):
     """Powers of 4 of the odds over the average odds. For a rare event odds and chance are the same, so this is the scale
@@ -350,7 +360,7 @@ def soum_index(g, soums, winters, press):
     """Index at every node as the mean over the cells of each soum, which is what the map shows: [winter, node, soum]."""
     out = np.full((len(winters), len(NODES), len(soums)), np.nan)
     for w, winter in enumerate(winters):
-        n = summer_ndvi(winter)
+        n = summer_ndvi(winter, grid_veg(g))
         fixed = (press[w], summer_z(n, g))
         acc = Acc()
         for d, t, sd in season_days(winter):
@@ -462,7 +472,7 @@ def calibrate():
              auc_ci=[round(float(q), 3) for q in np.nanpercentile(boot, [2.5, 97.5])], pod=round(float(hits / (hits + misses)), 3), far=round(float(false / max(hits + false, 1)), 3),
              csi=round(float(hits / (hits + misses + false)), 3), brier=flat["brier"], bss=flat["bss"], share_flagged=round(float(high.sum() / ok.sum()), 4))
     out = dict(weights=WEIGHTS, event=EVENT, nodes=list(NODES), a=a, b=b, base=base, smoothed_km=25 if use else 0, verification=v, u_model=float(np.sqrt(np.mean(np.square(gaps)))),
-               by_node=by_node, by_winter_jan31=by_winter, reliability=rel)
+               by_node=by_node, by_winter_jan31=by_winter, reliability=rel, features=dict(veg=grid_veg(g)))
     K.save_model("dzud", out)
     print(json.dumps(dict(base=base, verification=v, u_model=out["u_model"], gaps=[round(x, 1) for x in gaps], reliability=rel, by_winter=by_winter), indent=1))
 

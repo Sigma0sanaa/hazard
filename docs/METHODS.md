@@ -1,8 +1,32 @@
 # Methods
 
-Every score is a **relative index from 0 to 100, not a probability**. Classes: 0–20 very low, 20–40 low, 40–60 moderate, 60–80 high, 80–100 very high. A missing input gives **no data (null), never 0**. All formulas live in `js/risk.js`, `js/fwi.js`, `js/flood_stats.js`; all thresholds in `js/config.js`.
+**National layers (since 2026-11).** Flood, wildfire, dust and dzud are computed every day on a 0.1° grid by the Earth
+Engine pipeline (`pipeline/`; data format in `GEE_DATA_FORMAT.md`). Fire, dust and dzud scores are **chances turned
+into a 0–100 scale**, `20·(log4(P / base rate) + 2)` (dzud: the same on the odds): 40 is the national rate and every
+20 points are a factor of 4.
+Fire and dust are fitted to satellite records and tested on later years; dzud is fitted to NSO losses; flood is a
+return period, not a fitted chance. A missing input gives no data, never 0.
 
-## What is observed and what is modelled
+| Hazard | Model (`pipeline/calibrate.py`, `scores.py`, `dzud.py`) | Reference and test (`model.json`) |
+|---|---|---|
+| Wildfire | logistic P(MODIS active fire in the cell that day \| FWI class score, multi-criteria susceptibility S, NDVI of the previous month, FWI·S, FWI·NDVI); snow ≥ 1 cm gives 0 | FIRMS, held-out 2018–2025: AUC 0.900 [0.880–0.911]; FWI alone 0.668, S alone 0.883 |
+| Dust (March–May) | logistic P(TROPOMI aerosol index anomaly ≥ 1 \| wind, wind above 6 m/s, soil water, NDVI, STI = b6/b7, bare share, excess wind·bare) | held-out 2024–2026: AUC 0.687 [0.623–0.721], CSI 0.061; wind alone 0.631 |
+| Flood | return period of 3-day IMERG rain + ERA5-Land snowmelt (Gumbel by L-moments per cell), gated by 5–20 mm and weighted by the share of the cell near drainage | Global Flood Database, 12 events: AUC 0.685, 5 reached 60 |
+| Dzud (Nov–Mar) | four z-scores (snow 0.41, cold 0.35, herd pressure 0.29, summer NDVI 0.24), a logistic line per half month | NSO losses ≥ 6 %, each of 14 winters left out: AUC 0.719 (`DZUD_CHECK.md`) |
+
+The susceptibility S follows Nasanbat et al. (2016, 2018): burned-area frequency (MCD64A1), hotspot density (FIRMS),
+land cover (MCD12Q1) and dryness. Their dryness criterion is the SPI; here it is a **precipitation z-score** of monthly
+ERA5-Land rain, (r − mean)/sd, with no gamma fit (`monthly_precip_z`, `precip_z_class`), so dry months seldom reach the
+severe class. How the vegetation inputs are read, and the comparison that tests them, is in "Vegetation inputs of the
+national fire and dust models" below.
+
+## Earlier version: 22 aimag points from Open-Meteo (until 2026-11)
+
+The rest of this part describes the first version of the site, which scored 22 aimag centres from Open-Meteo forecasts.
+Its code (`js/risk.js`, `js/fwi.js`, `js/flood_stats.js`, thresholds in `js/config.js`) is still used by the polygon tool
+(`js/tools.js`). There every score is a relative index from 0 to 100, not a probability.
+
+### What is observed and what is modelled
 
 | Layer | Nature | Source |
 |---|---|---|
@@ -10,9 +34,10 @@ Every score is a **relative index from 0 to 100, not a probability**. Classes: 0
 | Satellite imagery and overlays | **Observation**, previous day or earlier | NASA GIBS (MODIS, VIIRS, GPM IMERG, HLS) |
 | Fire detections (optional) | **Observation**, last 3 days | NASA FIRMS (VIIRS, MODIS) |
 
-The index is not computed *from* the satellite layers; they are shown beside it so a reader can compare. Computing risk directly from Sentinel/Landsat rasters needs Google Earth Engine or a server, see `ROADMAP.md`.
+In that version the index was not computed from the satellite layers. Since 2026-11 the national layers are (above),
+and the detailed checks compute Sentinel-1 and Sentinel-2 results for a drawn area (below).
 
-## Wildfire
+### Wildfire
 
 Canadian Fire Weather Index System (Van Wagner 1987; Van Wagner and Pickett 1985): FFMC, DMC, DC, ISI, BUI, FWI. It is the basis of EFFIS, GWIS and the ECMWF GEFF forecast.
 
@@ -26,7 +51,7 @@ Canadian Fire Weather Index System (Van Wagner 1987; Van Wagner and Pickett 1985
 
 **Limits.** FWI measures weather-driven dryness only. It ignores fuel load, vegetation type, curing, terrain and human ignition. The 92-day spin-up from default start values can under-estimate DC and BUI late in a dry season. EFFIS classes were derived for Europe; Greek work (Tethys 2018) found them poorly discriminating there, so Mongolian use needs local calibration against burned-area or active-fire records.
 
-## Dust storm
+### Dust storm
 
 Score = max( CAMS term, emission-potential term ).
 
@@ -35,7 +60,7 @@ Score = max( CAMS term, emission-potential term ).
 
 **Limits.** No soil texture, vegetation or surface-roughness data; Gobi dust sources and the Altai foothills differ. CAMS cells are ~45 km. A point score for an aimag centre may miss dust in the south of the aimag.
 
-## Flood
+### Flood
 
 Score = max( rain term, discharge term ), + 15 if rain falls on snow (snow depth ≥ 5 cm, rain ≥ 0.5 mm/h, T > 0 °C).
 
@@ -46,7 +71,7 @@ Score = max( rain term, discharge term ), + 15 if rain falls on snow (snow depth
 
 **Limits.** Convective cloudbursts of 10–40 mm in 30 minutes, which cause Ulaanbaatar flash floods, are smoothed out by model grids. GloFAS snapping may pick a different river than the one near the aimag centre. Ice-jam floods are not modelled.
 
-## Worst-case checks
+### Worst-case checks
 
 1. **Missing data.** Unit tests with nulls scattered through every input array, and with entire APIs missing, give `null` or a flagged partial score, never a fabricated 0 (`tests/risk.test.mjs`, `tests/pipeline.test.mjs`).
 2. **Extreme inputs.** 60 seeded random extreme weather states (−45 to +48 °C, 0–100 % RH, wind to 45 m/s, rain to 90 mm, discharge to 3000 m³/s): all scores finite and in 0–100.
@@ -146,7 +171,7 @@ The national grid stays at 0.1°. Mapping at 10–30 m runs only for an area the
 * **Extent**, after the UN-SPIDER Recommended Practice: Sentinel-1 GRD, IW, VH. The last pass before and the first pass after the flood come from one relative orbit, with every frame of each pass. Both are smoothed by a 50 m focal mean, and the after/before ratio of the dB values above 1.25 marks new water. JRC Global Surface Water 1.4 seasonality ≥ 10 months, slopes above 5° on Copernicus DEM GLO-30 (2024_1), and groups of fewer than 8 pixels are removed.
 * **Limits of size**: up to 500 km² at 10 m, up to 2,000 km² at 20 m, up to 5,000 km² at 30 m; larger areas are refused. Water depth only up to 500 km².
 * **City**: flood pixels on ESA WorldCover v200 built-up land are kept apart and called probabilistic.
-* **Optical check**: the clearest Sentinel-2 L2A day within ±3 days of the radar image gives new open water (MNDWI > 0, SCL cloud, shadow and snow removed, permanent water removed). The App shows the share of radar flood it confirms and the share of optical water the radar found.
+* **Optical check**: the clearest Sentinel-2 L2A day within ±3 days of the radar image gives new open water (SCL cloud, shadow and snow removed, permanent water removed). Until 2026-11-29 water was MNDWI > 0. Since then the limit is Otsu's threshold of the MNDWI histogram of the area's clear, non-permanent pixels, kept within 0–0.5 (the old 0 is the floor, because a box without water has one hump and Otsu would split dry land; fewer than 500 clear pixels: 0; the middle of a run of tied cuts), and a pixel with NIR (B8) reflectance above 0.11 is not water: MNDWI is the same formula as the snow index NDSI, and the scene classes miss some snow and bright ground. The bounds and the minimum are guards, not fitted values. Every run also reports the F1 of the old rule, so the change is measured each time it is used; the F1 in the tables below are those of MNDWI > 0, **not re-measured** with the new rule. The App shows the share of radar flood it confirms and the share of optical water the radar found.
 * **Depth**: FwDET-GEE v2.1 (Peter et al. 2020; Cohen et al. 2022), ported from `FwDET2p1_GEE.txt` with its settings (boundary slope filter 0.5°, 10 smoothing passes, 5-cell kernel), Copernicus DEM in place of NED. FwDET is GPL-2.0, so the folder `gee_app/` is GPL-2.0 and the rest of the site is not.
 
 **Tests (2026-11-08).** Sentinel-1 has no scenes over Ulaanbaatar in 2022 and 2023, so the July 2023 Selbe flood cannot be mapped by radar; Sentinel-2 after it was cloudy (07-01 and 07-03 about 100 %, 07-08 45 %). Floods reported in the news with radar on both sides were used instead, each against the clearest Sentinel-2 day:
@@ -180,6 +205,7 @@ A second Earth Engine App (`gee_app/fire_aoi.js`, published as `fire-aoi` under 
 * **Severity**: Sentinel-2 L2A NBR = (B8 − B12)/(B8 + B12), median of cloud-free pixels (SCL cloud, shadow, snow removed; scenes over 70 % cloud left out) before and after the fire. dNBR = NBR before − NBR after, classed by Key and Benson (2006): regrowth below −0.10, unburned −0.10 to 0.10, low 0.10–0.27, moderate-low 0.27–0.44, moderate-high 0.44–0.66, high above 0.66. Burned means dNBR ≥ 0.10. 20 m up to 500 km², 40 m up to 2,000 km², 60 m up to 5,000 km².
 * **Comparison**: MODIS MCD64A1 burned area (500 m, monthly) is drawn as an outline and FIRMS active fire as red cells; the App gives the share of Sentinel-2 burned land inside MODIS burned area and the share of MODIS burned area that Sentinel-2 found.
 * **Spring fires**: for a fire in March to May the pre-fire image comes from the previous autumn (15 September to 31 October).
+* **Added 2026-11-29**: NBR can be computed from B8A (20 m, narrow NIR, closest to Landsat OLI B5) instead of B8; B8 stays the default because the checks below were made with it. The relativized burn ratio RBR = dNBR / (NBR_pre + 1.001) (Parks, Dillon & Miller 2014, Remote Sensing 6: 1827; against field CBI on 18 western US fires R² 0.786 for RBR, 0.766 RdNBR, 0.761 dNBR) is a second layer without classes: no limits were fitted here. Burned land that MODIS MCD12Q1 (LC_Type1, latest year up to the fire) calls grassland, IGBP 10, is reported apart and its Key and Benson class called provisional; no steppe limits were invented. The same on the page (`js/aoi/fire.js`). **Not re-measured**: the F1 against MCD64A1 and the false burn of the table below are those of B8 and dNBR; the environment that made the change could not reach Earth Engine or the Planetary Computer.
 
 **Tests (2026-11-08)**, on the largest MODIS burned patches in Mongolia since 2019, all in Dornod, with areas of about 360–380 km², and on two areas without fire:
 
@@ -292,7 +318,7 @@ A review of the calculations and of the words on the page changed the following.
 * **Words.** Each block of the area window starts with one plain sentence (what the chance is, whether the trend is confirmed, how often a flagged case had the event); the test statistics fold away under it. The Brier score prints with two significant digits (0.00006 had printed as 0.0001). The drainage weight is described as height above the nearest drainage (5 m), not a distance.
 * **Removed.** 62 unused texts of the earlier 22-point version in `js/i18n.js` (among them "relative index from a 72-hour forecast", which no longer describes the site) and 10 unused texts in `js/ui_text.js`.
 
-Not changed, because it needs the Earth Engine pipeline to be run again: the wildfire base rate. Fires were about four times rarer in the test years 2018–2025 (about 410 cell-days a year) than in 2001–2017 (about 1,580), so chances stated against the 2001–2025 average run about three times high for recent years; this is what the model error of ±15.8 points mostly is, and it is a one-sided bias, not a symmetric error. The "SPI" of the fire susceptibility is a standardised anomaly of monthly ERA5-Land rain, not a gamma-fitted SPI.
+Not changed, because it needs the Earth Engine pipeline to be run again: the wildfire base rate. Fires were about four times rarer in the test years 2018–2025 (about 410 cell-days a year) than in 2001–2017 (about 1,580), so chances stated against the 2001–2025 average run about three times high for recent years; this is what the model error of ±15.8 points mostly is, and it is a one-sided bias, not a symmetric error. The "SPI" of the fire susceptibility is a standardised anomaly of monthly ERA5-Land rain, not a gamma-fitted SPI; since 2026-11-29 the code calls it a precipitation z-score (`monthly_precip_z`).
 
 ### Sources checked (2026-11-15)
 Thresholds of the site set against the body that issues them. "Agrees" means the number on the site is the number in the source.
@@ -366,3 +392,43 @@ not an observation; every frame of the view and of the video says so. Design: `d
 * **Video.** The browser's MediaRecorder records a canvas holding the 3D picture, the title, the local time, the
   legend and the "model run, not an observation, not an official warning" line: MP4 where the browser supports it,
   otherwise WebM.
+
+## Vegetation inputs of the national fire and dust models (2026-11-29)
+
+The fire and dust models read MODIS MCD43A4 NDVI and STI (b6/b7) of the month before. `pipeline/features.py` now
+offers three choices next to the original ones. A section of `model.json` without a `features` entry keeps the
+original inputs, so none of this changes a score until the models are refitted:
+
+| Choice | Original (legacy) | New |
+|---|---|---|
+| `veg` | `v1`: every pixel, NDVI median, STI **maximum** | `qa`: pixels whose `BRDF_Albedo_Band_Mandatory_Quality` is 0 (full inversion) or 1 (magnitude inversion) in bands 1, 2, 6 and 7; no snow (NDSI_snow = (b4 − b6)/(b4 + b6) ≤ 0.4, Hall et al. 1995); b7 > 0. NDVI and STI both **medians**, masked at the native 463 m and averaged onto the 0.1° cell (`fetch_obs.py veg_qa`) |
+| `fill` | `const`: missing NDVI 0.1, STI 1.2 | `clim`: the cell's own median of that calendar month, 2001–2020 (`model_veg_<veg>.npz`, `calibrate.py vegclim`); 0.1/1.2 only where a cell has no year at all |
+| `ndvi` | `raw` | `z`: the cell's z-score of the month, (NDVI − mean)/max(sd, 0.01), clipped to ±3 (the dzud summer-term logic); `vci`: (NDVI − min)/(max − min) of the cell and month (Kogan 1995), 0–1 |
+
+In the held-out fire test the climatology comes from the training years 2001–2017 only, so the test years stay unseen.
+`load.veg` still turns infinite values into gaps: the legacy product divides by a zero b7 over snow; `veg_qa` masks
+b7 ≤ 0 and snow before the ratio, so the guard should find nothing there, and it stays for the legacy cache.
+A known weak spot of `fill=clim`: a cell under snow in every February has no February climatology either, so the
+March dust day of such a cell falls back to the constants (it is usually also excluded by ERA5-Land snow ≥ 1 cm).
+The dzud summer term follows the product its grids were made from (`n_veg` in `model_dzud.npz`).
+
+**Comparison and ablation.** `python pipeline/calibrate.py compare` fits every variant on the same sampled rows and
+scores the same held-out days (fire 2018–2025, dust 2024–2026 March–May), with:
+
+* fire: the stepwise table susceptibility only (`[1, S]`) → + FWI (`[1, FWI, S, FWI·S]`) → + NDVI (the full model);
+* dust: each variant refitted with NDVI, STI, or both left out, as ΔAUC = AUC(all) − AUC(without), and the named
+  coefficients, to see whether NDVI, soil water and bare ground get the signs physics expects (more vegetation,
+  wetter soil: less dust; more bare ground: more dust).
+
+It writes `pipeline/compare.json` and leaves `model.json` and the model files alone.
+
+**What decides.** A variant replaces the legacy inputs only if, on the held-out years, it raises AUC without lowering
+CSI or worsening Brier, and (dust) the NDVI, soil-water and bare-ground signs move towards physics. Otherwise it
+stays off and the reason is written here. The same rule for the dzud check: `HAZARD_FEATURES=veg=qa python
+pipeline/dzud.py climate`, then `python pipeline/dzud.py calibrate`, compared with `DZUD_CHECK.md`.
+
+**Not measured yet.** The review environment that wrote this code has no Earth Engine login and no cache, so the
+comparison has not been run and no number is given here. The original published figures stay those of `model.json`
+(fire AUC 0.900 [0.880–0.911], susceptibility alone 0.883, FWI alone 0.668; dust AUC 0.687 [0.623–0.721],
+CSI 0.061, wind alone 0.631). The code was run end to end only on a small synthetic grid, which checks that it works,
+not what it gives over Mongolia.

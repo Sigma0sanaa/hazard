@@ -2,7 +2,7 @@
  * check() is plain JavaScript so it also runs in a browser where Node is not installed. */
 import { boxAreaKm2, connectedSizes, focalMeanCircle, makeGrid, minCount, rowAreaKm2, slopeDeg } from "../js/aoi/raster.js";
 import { parseNpy, passes } from "../js/aoi/stac.js";
-import { scaleFor } from "../js/aoi/flood.js";
+import { FLOOD, brightQuery, f1, mndwiLimit, mndwiQuery, otsuBin, scaleFor } from "../js/aoi/flood.js";
 
 export function check() {
   const out = [];
@@ -52,6 +52,34 @@ export function check() {
   const it = (d) => ({ properties: { datetime: d } });
   const p = passes([it("2021-09-13T23:07:23Z"), it("2021-08-20T23:07:22Z"), it("2021-09-13T23:07:48Z")]);
   yes("frames of a pass are grouped in time order", p.length === 2 && p[1].items.length === 2 && p[0].items.length === 1);
+  // Otsu limit of the optical water check: two humps are split between them, one hump never makes water of dry land
+  const byte = (v) => Math.round((v + 1) * 255 / 2), hist = new Float64Array(256);
+  for (let k = 0; k < 900; k++) hist[byte(-0.4 + 0.1 * Math.sin(k))]++;   // land around -0.4
+  for (let k = 0; k < 100; k++) hist[byte(0.5 + 0.05 * Math.sin(k))]++;   // water around 0.5
+  const kk = otsuBin(hist), cut = -1 + (kk + 0.5) * 2 / 255;
+  yes("Otsu cuts between land (-0.3 at most) and water (0.45 at least)", cut > -0.3 && cut < 0.45);
+  yes("Otsu of one value has no cut", otsuBin(Float64Array.from({ length: 256 }, (_, i) => (i === 40 ? 10 : 0))) === -1);
+  const pixels = (vals) => ({ b: Float32Array.from(vals.map(byte)), use: new Uint8Array(vals.length).fill(1) });
+  const water = pixels([...Array(900).fill(0).map((_, k) => -0.4 + 0.1 * Math.sin(k)), ...Array(100).fill(0).map((_, k) => 0.5 + 0.05 * Math.sin(k))]);
+  const lw = mndwiLimit(water.b, water.use);
+  yes("box with water: Otsu inside 0..0.5", lw.source === "otsu" && lw.value > 0 && lw.value < 0.5);
+  const dry = pixels(Array(1000).fill(0).map((_, k) => -0.45 + 0.15 * Math.sin(k)));
+  const ld = mndwiLimit(dry.b, dry.use);
+  yes("dry box: Otsu below 0 is raised to the fixed 0", ld.source === "bounded" && ld.value === FLOOD.mndwiMin && ld.otsu < 0);
+  const few = pixels([0.3, -0.4, 0.2]);
+  yes("too few clear pixels: the fixed limit", mndwiLimit(few.b, few.use).source === "few" && mndwiLimit(few.b, few.use).value === FLOOD.mndwiFixed);
+  const off = { b: water.b, use: new Uint8Array(water.b.length) };
+  yes("cloud everywhere: the fixed limit", mndwiLimit(off.b, off.use).source === "few");
+  yes("the bounds keep the old limit as the floor", FLOOD.mndwiMin === FLOOD.mndwiFixed && FLOOD.mndwiFixed === 0 && FLOOD.mndwiMax === 0.5);
+
+  // MNDWI and NIR expressions, harmonized for baseline 04.00
+  const s2 = (b) => ({ properties: { "s2:processing_baseline": b } });
+  yes("MNDWI as values -1..1", mndwiQuery(s2("05.10")).expression === "(B03*1.0-B11)/(B03*1.0+B11-2000)" && mndwiQuery(s2("05.10")).rescale === "-1,1");
+  yes("NIR above 0.11 with the offset", brightQuery(s2("05.10")).expression === "(B08*1.0-1000)>1100" && brightQuery(s2("02.14")).expression === "B08*1.0>1100");
+
+  // F1 of radar flood against optical water
+  near("F1 of 5 shared, 10 radar, 10 optical", f1(5, 10, 10), 0.5, 1e-12);
+  yes("F1 without either is null", f1(0, 0, 0) === null);
   return out;
 }
 

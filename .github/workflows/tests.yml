@@ -26,5 +26,6 @@ jobs:
         run: |
           python tests/test_dzud.py
           python tests/test_fwi_np.py
+          python tests/test_features.py
       - name: The daily job can be loaded
         run: cd pipeline && python -c "import build, update, dzud_build; print('ok')"

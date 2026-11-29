@@ -18,6 +18,7 @@ import numpy as np
 
 import common as C
 import dzud as D
+import features as FEAT
 
 BANDS = ("dzud", "snow", "cold")
 SEASON = (11, 3)
@@ -66,10 +67,17 @@ def day_score(acc, k, fixed, g, m):
     return D.to_score(1 / (1 + np.exp(-(a + b * x))), m["base"]), snow, cold
 
 
+def dzud_veg():
+    """The vegetation cache of the summer term: the one n_mu and n_sd of model_dzud.npz were made from."""
+    return D.grid_veg(D.grids()) if os.path.exists(D.GRIDS) else "v1"
+
+
 def summer(y, state):
     """July-August NDVI before the winter: from the cache, else as the state kept it, else None."""
-    n = D.summer_ndvi(y)
-    p = os.path.join(state, f"dzud_summer_{y}.npz")
+    veg = dzud_veg()
+    n = D.summer_ndvi(y, veg)
+    # the legacy name stays for the unmasked product, so the files kept on the data branch still count
+    p = os.path.join(state, f"dzud_summer_{y}.npz" if veg == "v1" else f"dzud_summer_{y}_{veg}.npz")
     if n is not None:
         os.makedirs(state, exist_ok=True)
         np.savez_compressed(p, ndvi=np.asarray(n, np.float32))
