@@ -17,7 +17,8 @@ report skill the model does not have. Coefficients for production are refitted o
 Flood has too few recorded events to fit, so it uses per-cell return periods instead (see flood_score) and is only
 checked against the Global Flood Database.
 
-    python calibrate.py prep | fire | dust | flood
+    python calibrate.py prep | vegclim | fire | dust | flood
+    HAZARD_FEATURES="veg=qa,fill=clim" python calibrate.py dust    (vegetation choices: pipeline/features.py)
 """
 import datetime as dt
 import json
@@ -185,7 +186,7 @@ def fire_counts(years):
     return tot / len(list(years))
 
 
-def fire_features(y, ok, s_static, s_weight, spi, feat):
+def fire_features(y, ok, s_static, s_weight, spi, feat, clim=None):
     """Per-day feature arrays for one year, on Mongolian cells. Returns dates, snow flag and features [days, cells, k]."""
     e, dates = L.era5_year(y)
     f = np.load(os.path.join(CACHE, "fwi", f"{y}.npy")).astype(np.float32)[:len(dates)]
@@ -203,24 +204,24 @@ def fire_features(y, ok, s_static, s_weight, spi, feat):
         z = (r[yi, m - 1] - mu[m - 1]) / sd[m - 1]
         z = np.where(np.isfinite(z), z, 0.0)
         S[i] = ((s_static + W_SPI * spi_class(z)) / (s_weight + W_SPI))[ok] / 5.0
-        G[i] = ndvi_prev(y, m, feat)[ok]
+        G[i] = ndvi_prev(y, m, feat, clim)[ok]
     return dates, snow, fs, S, G
 
 
-def ndvi_prev(y, m, f=None):
+def ndvi_prev(y, m, f=None, clim=None):
     """Greenness of the month before, as the model takes it (features.py): the current month is not complete yet in
-    near real time. f: feature choices; None gives the legacy ones."""
-    return FEAT.inputs(y, m, f or FEAT.LEGACY)[0]
+    near real time. f: feature choices, None gives the legacy ones; clim: climatology, None the stored one."""
+    return FEAT.inputs(y, m, f or FEAT.LEGACY, clim)[0]
 
 
 def fire_design(fs, S, G):
     return np.column_stack([np.ones(fs.size), fs.ravel(), S.ravel(), G.ravel(), fs.ravel() * S.ravel(), fs.ravel() * G.ravel()])
 
 
-def fire_collect(years, ok, s_static, s_weight, spi, neg_rate, f):
+def fire_collect(years, ok, s_static, s_weight, spi, neg_rate, f, clim=None):
     Xp, Xn, n_snow_pos, total_cells, total_pos = [], [], 0, 0, 0
     for y in years:
-        dates, snow, fs, S, G = fire_features(y, ok, s_static, s_weight, spi, f)
+        dates, snow, fs, S, G = fire_features(y, ok, s_static, s_weight, spi, f, clim)
         obs = L.obs_year("fire", y, dates)[:, ok]
         hit = (obs > 0) & np.isfinite(obs)
         total_cells += hit.size
@@ -248,7 +249,10 @@ def fire():
     spi = monthly_spi(train_idx)
     hot = fire_counts(FIRE_TRAIN)
     S0, w0 = susceptibility(s, ok, FIRE_TRAIN, hot)
-    Xp, Xn, base, _ = fire_collect(FIRE_TRAIN, ok, S0, w0, spi, neg_rate, f)
+    # The test must not see its own years, so a climatology for the split comes from the training years only
+    # (2001-2017); production below uses the stored 2001-2020 one (model_veg_<veg>.npz).
+    clim0 = FEAT.climatology(f["veg"], FIRE_TRAIN) if FEAT.needs_climatology(f) else None
+    Xp, Xn, base, _ = fire_collect(FIRE_TRAIN, ok, S0, w0, spi, neg_rate, f, clim0)
     print("train positives", len(Xp), "negatives kept", len(Xn), "base rate", base)
     Xall = np.vstack([Xp, Xn])
     yv = np.r_[np.ones(len(Xp)), np.zeros(len(Xn))]
@@ -261,7 +265,7 @@ def fire():
     hp, hn = [], []
     alt = dict(fwi=([], []), s=([], []))
     for y in FIRE_TEST:
-        dates, snow, fs, S, G = fire_features(y, ok, S0, w0, spi, f)
+        dates, snow, fs, S, G = fire_features(y, ok, S0, w0, spi, f, clim0)
         obs = L.obs_year("fire", y, dates)[:, ok]
         hit = (obs > 0) & np.isfinite(obs)
         P = predict(fire_design(fs, S, G), b).reshape(fs.shape)
@@ -310,7 +314,7 @@ def dust_features(y, ok, s, f):
     for m in DUST_MONTHS:
         i = months[keep] == m
         if i.any():
-            n, t = FEAT.inputs(y, m, f)
+            n, t = FEAT.inputs(y, m, f)  # climatology 2001-2020: before every dust year, train and test
             N[i], T[i] = n[ok], t[ok]
     return d2, sd >= SNOW_CM, w, sm, N, T, np.broadcast_to(s["lc_barren"][ok], w.shape)
 
@@ -372,6 +376,18 @@ def dust():
     D, Y, base1 = dust_collect(list(DUST_TRAIN) + list(DUST_TEST), ok, s, feat)
     b1 = logistic_fit(dust_design(*D.T), Y, np.where(Y > 0, 1.0, 20.0))
     save_model("dust", dict(beta=b1.tolist(), base=base1, verification=v, u_model=u_model, aai_event=AAI_EVENT, features=feat, beta_test_split=b.tolist()))
+
+
+# -------------------------------------------------------------- vegetation
+def vegclim():
+    """Monthly climatology of the vegetation product named by HAZARD_FEATURES (veg=v1 by default), 2001-2020, for the
+    climatology fill and the anomalies (features.py). Written to pipeline/model_veg_<veg>.npz."""
+    version = FEAT.of({})["veg"]
+    clim = FEAT.climatology(version)
+    FEAT.save_climatology(version, clim)
+    seen = clim["n_years"]
+    print(version, "months with data in every cell-year:", [int((seen[k] == len(FEAT.BASELINE)).sum()) for k in range(12)],
+          "| cells with no year:", [int((seen[k] == 0).sum()) for k in range(12)], "| written", FEAT.clim_path(version))
 
 
 # ------------------------------------------------------------------- flood
@@ -490,4 +506,4 @@ def table(a, b, step=4):
 
 
 if __name__ == "__main__":
-    dict(prep=prep, fire=fire, dust=dust, flood=flood, uinput=uinput)[sys.argv[1]]()
+    dict(prep=prep, fire=fire, dust=dust, flood=flood, uinput=uinput, vegclim=vegclim)[sys.argv[1]]()

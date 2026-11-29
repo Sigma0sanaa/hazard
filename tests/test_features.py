@@ -77,7 +77,33 @@ def test_qa_cache_is_separate():
     print("ok test_qa_cache_is_separate")
 
 
+def test_climatology_fill():
+    """A gap takes the cell's own median of that month; a cell never seen keeps the legacy constant."""
+    for y in (2001, 2002, 2003):
+        n = np.full((C.NY, C.NX), 0.1 * (y - 2000), np.float32)  # 0.1, 0.2, 0.3: median 0.2
+        t = np.full((C.NY, C.NX), 1.0 + (y - 2000), np.float32)  # 2, 3, 4: median 3
+        n[0, 0] = t[0, 0] = np.nan                                 # never seen
+        write("veg_qa", y, 2, n, t)
+    clim = FEAT.climatology("qa", range(2001, 2004))
+    assert abs(clim["ndvi_med"][1, 5, 5] - 0.2) < 1e-3 and abs(clim["sti_med"][1, 5, 5] - 3.0) < 1e-2
+    assert clim["n_years"][1, 5, 5] == 3 and clim["n_years"][1, 0, 0] == 0
+    gap = np.full((C.NY, C.NX), np.nan, np.float32)
+    gap[1, 1] = 0.55
+    f = {**FEAT.LEGACY, "veg": "qa", "fill": "clim"}
+    a, b = FEAT.transform(gap, gap, 2, f, clim)
+    assert abs(a[5, 5] - 0.2) < 1e-3 and abs(b[5, 5] - 3.0) < 1e-2  # filled from the climatology
+    assert abs(a[1, 1] - 0.55) < 1e-6                              # a value is kept
+    assert a[0, 0] == FEAT.NDVI_FILL and b[0, 0] == FEAT.STI_FILL    # nothing to fill from
+    try:
+        FEAT.transform(gap, gap, 2, {**f, "veg": "v1"})  # no stored file for v1 in the repository
+        raise AssertionError("a missing climatology file must stop the run")
+    except SystemExit:
+        pass
+    print("ok test_climatology_fill")
+
+
 if __name__ == "__main__":
     test_legacy_is_unchanged()
     test_choice_and_override()
     test_qa_cache_is_separate()
+    test_climatology_fill()

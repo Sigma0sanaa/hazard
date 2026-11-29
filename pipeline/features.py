@@ -5,22 +5,31 @@ model.json without a "features" entry is read with the legacy values, so changin
 calibrate.py is run again and writes the new entry next to its new coefficients. For an experiment the environment
 variable HAZARD_FEATURES overrides the choices, e.g.
 
-    HAZARD_FEATURES="veg=qa" python calibrate.py dust
+    HAZARD_FEATURES="veg=qa,fill=clim" python calibrate.py dust
 
     veg    v1     cache veg/: monthly NDVI median and STI maximum, no quality or snow mask (legacy)
            qa     cache veg_qa/: pixels with BRDF_Albedo_Band_Mandatory_Quality <= 1 in bands 1, 2, 6, 7 and
                   NDSI_snow = (b4 - b6)/(b4 + b6) <= 0.4, b7 > 0; NDVI and STI both monthly medians (fetch_obs.py)
+    fill   const  missing NDVI 0.1, missing STI 1.2 (legacy)
+           clim   missing values from the cell's own median of that calendar month over the baseline years 2001-2020;
+                  the constants stay only where a cell has no value in any year (lakes, permanent snow)
+
+The monthly climatology is kept in model_veg_<veg>.npz, written by `python calibrate.py vegclim`, because the daily
+job holds only the last two months of the cache.
 """
 import os
+import warnings
 
 import numpy as np
 
+import common as C
 import load as L
 
 HERE = os.path.dirname(__file__)
-LEGACY = dict(veg="v1")
-CHOICES = dict(veg=("v1", "qa"))
-NDVI_FILL, STI_FILL = 0.1, 1.2      # the legacy constants for a missing value
+LEGACY = dict(veg="v1", fill="const")
+CHOICES = dict(veg=("v1", "qa"), fill=("const", "clim"))
+NDVI_FILL, STI_FILL = 0.1, 1.2      # the legacy constants, kept as the last resort where a cell has no climatology
+BASELINE = range(2001, 2021)        # the dzud summer term uses the same 20 years
 CACHE_DIR = dict(v1="veg", qa="veg_qa")
 
 
@@ -79,10 +88,69 @@ def prev_month(y, m):
     return (y - 1, 12) if m == 1 else (y, m - 1)
 
 
+def climatology(version, years=BASELINE):
+    """Per-cell statistics of each calendar month over `years`: dict of float32 [12, NY, NX]."""
+    nd = {k: [] for k in range(12)}
+    st = {k: [] for k in range(12)}
+    for y in years:
+        for m in range(1, 13):
+            n, t = veg(y, m, version)
+            if np.isfinite(n).any():
+                nd[m - 1].append(n)
+                st[m - 1].append(t)
+    keys = ("ndvi_med", "ndvi_mu", "ndvi_sd", "ndvi_min", "ndvi_max", "sti_med", "n_years")
+    out = {k: [] for k in keys}
+    empty = np.full((1, C.NY, C.NX), np.nan, np.float32)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # cells never seen in a month (lakes, snow all month)
+        for k in range(12):
+            a = np.array(nd[k]) if nd[k] else empty
+            b = np.array(st[k]) if st[k] else empty
+            out["ndvi_med"].append(np.nanmedian(a, 0))
+            out["ndvi_mu"].append(np.nanmean(a, 0))
+            out["ndvi_sd"].append(np.nanstd(a, 0))
+            out["ndvi_min"].append(np.nanmin(a, 0))
+            out["ndvi_max"].append(np.nanmax(a, 0))
+            out["sti_med"].append(np.nanmedian(b, 0))
+            out["n_years"].append(np.isfinite(a).sum(0))
+    return {k: np.array(v, np.float32) for k, v in out.items()}
+
+
+def clim_path(version):
+    return os.path.join(HERE, f"model_veg_{version}.npz")
+
+
+def save_climatology(version, clim, years=BASELINE):
+    np.savez_compressed(clim_path(version), years=np.array(list(years)), **{k: v.astype(np.float16) for k, v in clim.items()})
+
+
+_CLIM = {}
+
+
+def stored_climatology(version):
+    if version not in _CLIM:
+        p = clim_path(version)
+        if not os.path.exists(p):
+            raise SystemExit(f"{p} is missing: run `HAZARD_FEATURES=veg={version} python calibrate.py vegclim` first")
+        z = np.load(p)
+        _CLIM[version] = {k: z[k].astype(np.float32) for k in z.files if k != "years"}
+    return _CLIM[version]
+
+
+def needs_climatology(f):
+    return f["fill"] == "clim"
+
+
 def transform(ndvi, sti, m, f, clim=None):
-    """The model inputs of calendar month m (1..12) from the raw grids, under the choices f."""
-    n = np.where(np.isfinite(ndvi), ndvi, NDVI_FILL)
-    t = np.where(np.isfinite(sti), sti, STI_FILL)
+    """The model inputs of calendar month m (1..12) from the raw grids, under the choices f.
+    clim: a climatology (climatology()); None reads the stored one when the choices need it."""
+    n, t = np.array(ndvi, np.float32), np.array(sti, np.float32)
+    if needs_climatology(f):
+        clim = clim if clim is not None else stored_climatology(f["veg"])
+        n = np.where(np.isfinite(n), n, clim["ndvi_med"][m - 1])
+        t = np.where(np.isfinite(t), t, clim["sti_med"][m - 1])
+    n = np.where(np.isfinite(n), n, NDVI_FILL)
+    t = np.where(np.isfinite(t), t, STI_FILL)
     return n.astype(np.float32), t.astype(np.float32)
 
 
