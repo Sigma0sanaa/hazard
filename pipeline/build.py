@@ -24,6 +24,7 @@ import calibrate as K
 import common as C
 import dzud as D
 import dzud_build as DB
+import features as FEAT
 import fwi_np as F
 import load as L
 import scores as S
@@ -100,8 +101,8 @@ def process_year(y, e, dates, f, state, ctx, from_month):
             r0 = 0.79 * np.nan_to_num(rain_all[k - 1]) + 0.21 * np.nan_to_num(rain_all[k])  # 19 h of the day before, 5 h of this one
             state, fv = F.step(state, np.nan_to_num(T), np.nan_to_num(RH, nan=50.0), np.nan_to_num(np.hypot(U, V) * 3.6), r0, d.month)
             state = tuple(np.where(sd >= K.SNOW_CM, v0, v) for v, v0 in zip(state, (F.FFMC0, F.DMC0, F.DC0)))
-            fx.append(S.fire_model_score(fv, sd, K.ndvi_prev(y, d.month), S.fire_S_month(y, d.month, fm), M["fire"]["beta"], M["fire"]["base"]))
-            nd, st = L.veg(y - (d.month == 1), 12 if d.month == 1 else d.month - 1)
+            fx.append(S.fire_model_score(fv, sd, K.ndvi_prev(y, d.month, FEAT.stored(M["fire"])), S.fire_S_month(y, d.month, fm), M["fire"]["beta"], M["fire"]["base"]))
+            nd, st = FEAT.inputs(y, d.month, FEAT.stored(M["dust"]))
             dx.append(S.dust_model_score(np.nan_to_num(WM), sm, sd, nd, st, s["lc_barren"], M["dust"]["beta"], M["dust"]["base"]))
         fire_m = np.concatenate([fire_m, np.array(fx, np.float32)])
         dust_m = np.concatenate([dust_m, np.array(dx, np.float32)])

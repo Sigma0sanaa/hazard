@@ -12,6 +12,7 @@ import numpy as np
 
 import calibrate as K
 import common as C
+import features as FEAT
 import fwi_np as F
 import load as L
 from fetch_era5 import CACHE
@@ -36,7 +37,7 @@ def output_cells(s):
 def fire_model_score(f, sd, ndvi, S, beta, base):
     """f: FWI; sd: snow depth cm; ndvi and S: same shape or broadcastable. Returns score 0..100."""
     fs = F.effis_score(f) / 100.0
-    G = np.nan_to_num(np.broadcast_to(ndvi, fs.shape), nan=0.1)
+    G = np.nan_to_num(np.broadcast_to(ndvi, fs.shape), nan=FEAT.NDVI_FILL)  # already filled by features.inputs
     Sb = np.broadcast_to(S, fs.shape)
     X = K.fire_design(fs.ravel(), Sb.ravel(), G.ravel())
     sc = K.lift_score(K.predict(X, np.array(beta)), base).reshape(fs.shape)
@@ -67,16 +68,17 @@ def fire_S_month(y, m, fm):
 def fire_year(y, dates, e_sd, f, M, fm):
     out = np.empty(f.shape, np.float32)
     months = np.array([d.month for d in dates])
+    feat = FEAT.stored(M["fire"])
     for m in sorted(set(months)):
         i = months == m
-        out[i] = fire_model_score(f[i], e_sd[i], K.ndvi_prev(y, int(m)), fire_S_month(y, int(m), fm), M["fire"]["beta"], M["fire"]["base"])
+        out[i] = fire_model_score(f[i], e_sd[i], K.ndvi_prev(y, int(m), feat), fire_S_month(y, int(m), fm), M["fire"]["beta"], M["fire"]["base"])
     return out
 
 
 # -------------------------------------------------------------------- dust
 def dust_model_score(w, sm, sd, ndvi, sti, bare, beta, base):
-    b = lambda a, fill: np.nan_to_num(np.broadcast_to(a, w.shape), nan=fill)
-    X = K.dust_design(w.ravel(), sm.ravel(), b(ndvi, 0.1).ravel(), b(sti, 1.2).ravel(), b(bare, 0.0).ravel())
+    b = lambda a, fill: np.nan_to_num(np.broadcast_to(a, w.shape), nan=fill)  # ndvi and sti already filled by features.inputs
+    X = K.dust_design(w.ravel(), sm.ravel(), b(ndvi, FEAT.NDVI_FILL).ravel(), b(sti, FEAT.STI_FILL).ravel(), b(bare, 0.0).ravel())
     sc = K.lift_score(K.predict(X, np.array(beta)), base).reshape(w.shape)
     return np.where(sd >= K.SNOW_CM, 0.0, sc)
 
@@ -84,9 +86,10 @@ def dust_model_score(w, sm, sd, ndvi, sti, bare, beta, base):
 def dust_year(y, dates, e, s, M):
     out = np.empty(e["wmax"].shape, np.float32)
     months = np.array([d.month for d in dates])
+    feat = FEAT.stored(M["dust"])
     for m in sorted(set(months)):
         i = months == m
-        n, t = L.veg(y - (m == 1), 12 if m == 1 else int(m) - 1)
+        n, t = FEAT.inputs(y, int(m), feat)
         out[i] = dust_model_score(e["wmax"][i], e["sm"][i], e["sd"][i], n, t, s["lc_barren"], M["dust"]["beta"], M["dust"]["base"])
     return out
 

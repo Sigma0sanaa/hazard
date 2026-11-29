@@ -27,6 +27,7 @@ import sys
 import numpy as np
 
 import common as C
+import features as FEAT
 import fwi_np as F
 import load as L
 from fetch_era5 import CACHE
@@ -44,6 +45,9 @@ rng = np.random.default_rng(20261106)
 
 def lift_score(p, base):
     return np.clip(20.0 * (np.log(np.maximum(p, 1e-12) / base) / np.log(4.0) + 2.0), 0.0, 100.0)
+
+
+section = FEAT.section
 
 
 def save_model(section, value):
@@ -181,7 +185,7 @@ def fire_counts(years):
     return tot / len(list(years))
 
 
-def fire_features(y, ok, s_static, s_weight, spi, ndvi_prev_fn):
+def fire_features(y, ok, s_static, s_weight, spi, feat):
     """Per-day feature arrays for one year, on Mongolian cells. Returns dates, snow flag and features [days, cells, k]."""
     e, dates = L.era5_year(y)
     f = np.load(os.path.join(CACHE, "fwi", f"{y}.npy")).astype(np.float32)[:len(dates)]
@@ -199,23 +203,24 @@ def fire_features(y, ok, s_static, s_weight, spi, ndvi_prev_fn):
         z = (r[yi, m - 1] - mu[m - 1]) / sd[m - 1]
         z = np.where(np.isfinite(z), z, 0.0)
         S[i] = ((s_static + W_SPI * spi_class(z)) / (s_weight + W_SPI))[ok] / 5.0
-        G[i] = ndvi_prev_fn(y, m)[ok]
-    return dates, snow, fs, S, np.nan_to_num(G, nan=0.1)
+        G[i] = ndvi_prev(y, m, feat)[ok]
+    return dates, snow, fs, S, G
 
 
-def ndvi_prev(y, m):
-    """Greenness of the month before: the current month is not complete yet in near real time."""
-    return L.veg(y - (m == 1), 12 if m == 1 else m - 1)[0]
+def ndvi_prev(y, m, f=None):
+    """Greenness of the month before, as the model takes it (features.py): the current month is not complete yet in
+    near real time. f: feature choices; None gives the legacy ones."""
+    return FEAT.inputs(y, m, f or FEAT.LEGACY)[0]
 
 
 def fire_design(fs, S, G):
     return np.column_stack([np.ones(fs.size), fs.ravel(), S.ravel(), G.ravel(), fs.ravel() * S.ravel(), fs.ravel() * G.ravel()])
 
 
-def fire_collect(years, ok, s_static, s_weight, spi, neg_rate):
+def fire_collect(years, ok, s_static, s_weight, spi, neg_rate, f):
     Xp, Xn, n_snow_pos, total_cells, total_pos = [], [], 0, 0, 0
     for y in years:
-        dates, snow, fs, S, G = fire_features(y, ok, s_static, s_weight, spi, ndvi_prev)
+        dates, snow, fs, S, G = fire_features(y, ok, s_static, s_weight, spi, f)
         obs = L.obs_year("fire", y, dates)[:, ok]
         hit = (obs > 0) & np.isfinite(obs)
         total_cells += hit.size
@@ -237,12 +242,13 @@ def design3(a):
 def fire():
     s, ok = mongolia()
     neg_rate = 0.01
-    print("cells in Mongolia", int(ok.sum()))
+    f = FEAT.of(section("fire"))
+    print("cells in Mongolia", int(ok.sum()), "| features", f)
     train_idx = [y - 2001 for y in FIRE_TRAIN]
     spi = monthly_spi(train_idx)
     hot = fire_counts(FIRE_TRAIN)
     S0, w0 = susceptibility(s, ok, FIRE_TRAIN, hot)
-    Xp, Xn, base, _ = fire_collect(FIRE_TRAIN, ok, S0, w0, spi, neg_rate)
+    Xp, Xn, base, _ = fire_collect(FIRE_TRAIN, ok, S0, w0, spi, neg_rate, f)
     print("train positives", len(Xp), "negatives kept", len(Xn), "base rate", base)
     Xall = np.vstack([Xp, Xn])
     yv = np.r_[np.ones(len(Xp)), np.zeros(len(Xn))]
@@ -255,7 +261,7 @@ def fire():
     hp, hn = [], []
     alt = dict(fwi=([], []), s=([], []))
     for y in FIRE_TEST:
-        dates, snow, fs, S, G = fire_features(y, ok, S0, w0, spi, ndvi_prev)
+        dates, snow, fs, S, G = fire_features(y, ok, S0, w0, spi, f)
         obs = L.obs_year("fire", y, dates)[:, ok]
         hit = (obs > 0) & np.isfinite(obs)
         P = predict(fire_design(fs, S, G), b).reshape(fs.shape)
@@ -282,15 +288,15 @@ def fire():
     spi = monthly_spi(all_idx)
     hot = fire_counts(YEARS)
     S1, w1 = susceptibility(s, ok, YEARS, hot)
-    Xp, Xn, base1, _ = fire_collect(YEARS, ok, S1, w1, spi, neg_rate)
+    Xp, Xn, base1, _ = fire_collect(YEARS, ok, S1, w1, spi, neg_rate, f)
     Xall = np.vstack([Xp, Xn])
     b1 = logistic_fit(design3(Xall), np.r_[np.ones(len(Xp)), np.zeros(len(Xn))], np.r_[np.ones(len(Xp)), np.full(len(Xn), 1 / neg_rate)])
     np.savez_compressed(os.path.join(HERE, "model_fire.npz"), S=S1.astype(np.float32), w=w1, spi_mu=spi[1].astype(np.float32), spi_sd=spi[2].astype(np.float32))
-    save_model("fire", dict(beta=b1.tolist(), base=base1, verification=v, u_model=u_model, beta_test_split=b.tolist()))
+    save_model("fire", dict(beta=b1.tolist(), base=base1, verification=v, u_model=u_model, beta_test_split=b.tolist(), features=f))
 
 
 # -------------------------------------------------------------------- dust
-def dust_features(y, ok, s):
+def dust_features(y, ok, s, f):
     """Rows for March-May of a year: wind, soil water, greenness, dry vegetation, bare share."""
     e, dates = L.era5_year(y)
     months = np.array([d.month for d in dates])
@@ -304,9 +310,9 @@ def dust_features(y, ok, s):
     for m in DUST_MONTHS:
         i = months[keep] == m
         if i.any():
-            n, t = L.veg(y - (m == 1), 12 if m == 1 else m - 1)
+            n, t = FEAT.inputs(y, m, f)
             N[i], T[i] = n[ok], t[ok]
-    return d2, sd >= SNOW_CM, w, sm, np.nan_to_num(N, nan=0.1), np.nan_to_num(T, nan=1.2), np.broadcast_to(s["lc_barren"][ok], w.shape)
+    return d2, sd >= SNOW_CM, w, sm, N, T, np.broadcast_to(s["lc_barren"][ok], w.shape)
 
 
 def dust_design(w, sm, n, t, bare):
@@ -314,10 +320,10 @@ def dust_design(w, sm, n, t, bare):
     return np.column_stack([np.ones(w.size), w.ravel() / 10, ex.ravel() / 10, sm.ravel() * 5, n.ravel() * 3, t.ravel(), bare.ravel(), (ex * bare).ravel() / 10])
 
 
-def dust_collect(years, ok, s):
+def dust_collect(years, ok, s, feat):
     D, Y, n_all, n_ev = [], [], 0, 0
     for y in years:
-        f = dust_features(y, ok, s)
+        f = dust_features(y, ok, s, feat)
         if f is None:
             continue
         d2, snow, w, sm, N, T, B = f
@@ -335,13 +341,15 @@ def dust_collect(years, ok, s):
 
 def dust():
     s, ok = mongolia()
-    D, Y, base = dust_collect(DUST_TRAIN, ok, s)
+    feat = FEAT.of(section("dust"))
+    print("features", feat)
+    D, Y, base = dust_collect(DUST_TRAIN, ok, s, feat)
     wts = np.where(Y > 0, 1.0, 20.0)
     b = logistic_fit(dust_design(*D.T), Y, wts)
     print("train rows", len(Y), "base", base, "coef", b.round(3))
     hp, hn, wind_p, wind_n = [], [], [], []
     for y in DUST_TEST:
-        f = dust_features(y, ok, s)
+        f = dust_features(y, ok, s, feat)
         if f is None:
             continue
         d2, snow, w, sm, N, T, B = f
@@ -361,9 +369,9 @@ def dust():
     v["period"] = f"{DUST_TEST[0]}-{DUST_TEST[-1]}, 3-5 сар"
     v["auc_wind_only"] = round(auc_from_hist(np.array(wind_p).sum(0), np.array(wind_n).sum(0)), 3)
     print(json.dumps(v, indent=1), "u_model", u_model, "gaps", np.round(gaps, 1))
-    D, Y, base1 = dust_collect(list(DUST_TRAIN) + list(DUST_TEST), ok, s)
+    D, Y, base1 = dust_collect(list(DUST_TRAIN) + list(DUST_TEST), ok, s, feat)
     b1 = logistic_fit(dust_design(*D.T), Y, np.where(Y > 0, 1.0, 20.0))
-    save_model("dust", dict(beta=b1.tolist(), base=base1, verification=v, u_model=u_model, aai_event=AAI_EVENT))
+    save_model("dust", dict(beta=b1.tolist(), base=base1, verification=v, u_model=u_model, aai_event=AAI_EVENT, features=feat, beta_test_split=b.tolist()))
 
 
 # ------------------------------------------------------------------- flood

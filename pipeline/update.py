@@ -19,6 +19,7 @@ import ee
 import numpy as np
 
 import common as C
+import features as FEAT
 from fetch_era5 import CACHE, H
 
 PY = sys.executable
@@ -55,7 +56,8 @@ def main():
     run("fetch_era5.py", str(fetch_from), str(era_end))
     for kind in ("fire", "aai", "rain"):
         run("fetch_obs.py", kind, str(fetch_from), str(end))
-    run("fetch_obs.py", "veg", str(fetch_from.replace(day=1)), str(end))
+    for kind in FEAT.needed_versions():  # only the caches the stored models were fitted on ("veg" until refitted)
+        run("fetch_obs.py", FEAT.CACHE_DIR[kind], str(fetch_from.replace(day=1)), str(end))
     run("fetch_gfs.py", str(era_end.replace(day=1 if era_end.day < 17 else 17)), str(end))
     run("build.py", f"{first:%Y-%m}")
     last = dt.date.fromisoformat(json.load(open(os.path.join(HERE, "..", "data", "gee", "manifest.json"), encoding="utf-8"))["last_date"])

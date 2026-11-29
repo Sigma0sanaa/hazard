@@ -1,0 +1,83 @@
+"""Vegetation inputs of the fire and dust models (pipeline/features.py) on a made-up cache.
+
+The legacy choices must give exactly what the code gave before features.py, because the coefficients in model.json
+were fitted on that; the other choices are checked on cells whose answer is known."""
+import os
+import sys
+import tempfile
+
+import numpy as np
+
+CACHE = tempfile.mkdtemp()
+os.environ["HAZARD_CACHE"] = CACHE
+os.environ.pop("HAZARD_FEATURES", None)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pipeline"))
+
+import common as C  # noqa: E402
+import features as FEAT  # noqa: E402
+import load as L  # noqa: E402
+
+rng = np.random.default_rng(1)
+
+
+def write(kind, y, m, ndvi, sti):
+    os.makedirs(os.path.join(CACHE, kind), exist_ok=True)
+    np.save(os.path.join(CACHE, kind, f"{y}{m:02d}.npy"), np.stack([ndvi, sti]).astype(np.float16))
+
+
+def grid(lo, hi):
+    return rng.uniform(lo, hi, (C.NY, C.NX)).astype(np.float32)
+
+
+def old_inputs(y, m):
+    """The code before features.py: calibrate.ndvi_prev / dust_features with np.nan_to_num(..., 0.1 / 1.2)."""
+    n, t = L.veg(y - (m == 1), 12 if m == 1 else m - 1)
+    return np.nan_to_num(n, nan=0.1), np.nan_to_num(t, nan=1.2)
+
+
+def test_legacy_is_unchanged():
+    n, t = grid(-0.1, 0.9), grid(0.5, 3.0)
+    n[:5] = np.nan
+    t[5:9] = np.inf  # zero b7 over snow in the unmasked product
+    t[9:12] = np.nan
+    write("veg", 2020, 12, n, t)
+    write("veg", 2021, 3, grid(0, 0.5), grid(1, 2))
+    f = FEAT.stored({})
+    assert FEAT.is_legacy(f) and f["veg"] == "v1"
+    for y, m in ((2021, 1), (2021, 4), (2021, 7)):  # December of the year before, March, a month not in the cache
+        a, b = FEAT.inputs(y, m, f)
+        c, d = old_inputs(y, m)
+        assert np.array_equal(a, c) and np.array_equal(b, d), (y, m)
+        assert np.isfinite(a).all() and np.isfinite(b).all()
+    print("ok test_legacy_is_unchanged")
+
+
+def test_choice_and_override():
+    assert FEAT.stored({"features": {"veg": "qa"}})["veg"] == "qa"
+    os.environ["HAZARD_FEATURES"] = "veg=qa"
+    try:
+        assert FEAT.of({})["veg"] == "qa"
+        assert FEAT.stored({})["veg"] == "v1"  # the daily scores never take the override
+    finally:
+        os.environ.pop("HAZARD_FEATURES")
+    try:
+        FEAT.parse("veg=max")
+        raise AssertionError("an unknown choice must stop the run")
+    except SystemExit:
+        pass
+    print("ok test_choice_and_override")
+
+
+def test_qa_cache_is_separate():
+    write("veg_qa", 2021, 5, np.full((C.NY, C.NX), 0.3, np.float32), np.full((C.NY, C.NX), 1.5, np.float32))
+    a, b = FEAT.inputs(2021, 6, {**FEAT.LEGACY, "veg": "qa"})
+    assert np.allclose(a, 0.3, atol=1e-3) and np.allclose(b, 1.5, atol=1e-3)
+    a, _ = FEAT.inputs(2021, 6, FEAT.LEGACY)  # nothing in veg/ for May: the legacy fill
+    assert np.all(a == FEAT.NDVI_FILL)
+    print("ok test_qa_cache_is_separate")
+
+
+if __name__ == "__main__":
+    test_legacy_is_unchanged()
+    test_choice_and_override()
+    test_qa_cache_is_separate()

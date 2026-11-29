@@ -73,12 +73,15 @@ def aai_anomaly(y, dates, half=15):
     return out
 
 
-def veg(y, m):
-    """(ndvi, sti) of a month, or NaN grids when that month is not available."""
-    p = os.path.join(CACHE, "veg", f"{y}{m:02d}.npy")
+def veg(y, m, kind="veg"):
+    """(ndvi, sti) of a month, or NaN grids when that month is not available. `kind` is the cache folder: "veg" is the
+    unmasked legacy product, "veg_qa" the quality- and snow-masked one (fetch_obs.py)."""
+    p = os.path.join(CACHE, kind, f"{y}{m:02d}.npy")
     if os.path.exists(p):
         a = np.load(p).astype(np.float32)
-        a[~np.isfinite(a)] = np.nan  # zero reflectance over snow divides to infinity
+        # In "veg" zero reflectance over snow divides to infinity. "veg_qa" masks snow and b7 <= 0 before the ratio, so
+        # it should hold no infinity; the guard stays for the legacy cache and costs nothing.
+        a[~np.isfinite(a)] = np.nan
         return np.clip(a[0], -1.0, 1.0), np.clip(a[1], 0.0, 5.0)
     n = np.full((C.NY, C.NX), np.nan, np.float32)
     return n, n
