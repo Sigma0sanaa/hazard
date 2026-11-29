@@ -57,12 +57,12 @@ def month_rain(y, m):
 
 
 def fire_S_month(y, m, fm):
-    """Multi-criteria susceptibility of a month on the whole grid, scaled 0..1. While a month is under way its SPI is
-    not known yet and counts as normal."""
+    """Multi-criteria susceptibility of a month on the whole grid, scaled 0..1. While a month is under way its
+    precipitation z-score is not known yet and counts as normal. (model_fire.npz keeps the names spi_mu, spi_sd.)"""
     r = month_rain(y, m)
     z = (r - fm["spi_mu"][m - 1]) / fm["spi_sd"][m - 1] if r is not None else np.zeros((C.NY, C.NX))
     z = np.where(np.isfinite(z), z, 0.0)
-    return (fm["S"] + K.W_SPI * K.spi_class(z)) / (float(fm["w"]) + K.W_SPI) / 5.0
+    return (fm["S"] + K.W_PRECIP * K.precip_z_class(z)) / (float(fm["w"]) + K.W_PRECIP) / 5.0
 
 
 def fire_year(y, dates, e_sd, f, M, fm):

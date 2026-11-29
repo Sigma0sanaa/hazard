@@ -155,7 +155,9 @@ def class_score(v, ok):
 
 
 LC_RANK = dict(lc_forest=5, lc_savanna=5, lc_grass=4, lc_shrub=3, lc_crop=2, lc_wet=2, lc_urban=1, lc_barren=1, lc_water=1, lc_snow=1)
-W_BURN, W_HOT, W_LC, W_SPI = 6 / 21, 5 / 21, 4 / 21, 2 / 21  # Nasanbat et al. (2018) rank-sum weights; two criteria have no open data
+# Nasanbat et al. (2018) rank-sum weights; two criteria have no open data. Their dryness criterion is the SPI; here it is
+# a precipitation z-score (see monthly_precip_z), so the weight is named for what it weighs.
+W_BURN, W_HOT, W_LC, W_PRECIP = 6 / 21, 5 / 21, 4 / 21, 2 / 21
 
 
 def susceptibility(s, ok, years, hot):
@@ -168,11 +170,15 @@ def susceptibility(s, ok, years, hot):
     return W_BURN * burn + W_HOT * hots + W_LC * lc, W_BURN + W_HOT + W_LC
 
 
-def spi_class(z):
+def precip_z_class(z):
+    """Five dryness classes of a precipitation z-score, at the SPI class limits -1.5, -1, 0, 1 of the paper."""
     return np.where(z <= -1.5, 5, np.where(z <= -1.0, 4, np.where(z <= 0.0, 3, np.where(z <= 1.0, 2, 1)))).astype(np.float32)
 
 
-def monthly_spi(train_idx):
+def monthly_precip_z(train_idx):
+    """Mean and spread of monthly ERA5-Land rain per cell and month over the training years, for the precipitation
+    z-score (r - mean) / sd. This is not the SPI of McKee et al. (1993): no gamma distribution is fitted, so dry
+    months with a skewed rain distribution rarely reach the lower classes."""
     r = np.load(os.path.join(CACHE, "monthly_rain.npy"))
     mu, sd = np.nanmean(r[train_idx], 0), np.nanstd(r[train_idx], 0)
     return r, mu, np.maximum(sd, 1.0)
@@ -187,13 +193,13 @@ def fire_counts(years):
     return tot / len(list(years))
 
 
-def fire_features(y, ok, s_static, s_weight, spi, feat, clim=None):
+def fire_features(y, ok, s_static, s_weight, prz, feat, clim=None):
     """Per-day feature arrays for one year, on Mongolian cells. Returns dates, snow flag and features [days, cells, k]."""
     e, dates = L.era5_year(y)
     f = np.load(os.path.join(CACHE, "fwi", f"{y}.npy")).astype(np.float32)[:len(dates)]
     fs = F.effis_score(f)[:, ok] / 100.0
     snow = e["sd"][:, ok] >= SNOW_CM
-    r, mu, sd = spi
+    r, mu, sd = prz
     yi = y - 2001
     S = np.empty(fs.shape, np.float32)
     G = np.empty(fs.shape, np.float32)
@@ -204,7 +210,7 @@ def fire_features(y, ok, s_static, s_weight, spi, feat, clim=None):
             continue
         z = (r[yi, m - 1] - mu[m - 1]) / sd[m - 1]
         z = np.where(np.isfinite(z), z, 0.0)
-        S[i] = ((s_static + W_SPI * spi_class(z)) / (s_weight + W_SPI))[ok] / 5.0
+        S[i] = ((s_static + W_PRECIP * precip_z_class(z)) / (s_weight + W_PRECIP))[ok] / 5.0
         G[i] = ndvi_prev(y, m, feat, clim)[ok]
     return dates, snow, fs, S, G
 
@@ -228,10 +234,10 @@ def fire_design(fs, S, G):
     return np.column_stack([np.ones(fs.size), fs.ravel(), S.ravel(), G.ravel(), fs.ravel() * S.ravel(), fs.ravel() * G.ravel()])
 
 
-def fire_collect(years, ok, s_static, s_weight, spi, neg_rate, f, clim=None):
+def fire_collect(years, ok, s_static, s_weight, prz, neg_rate, f, clim=None):
     Xp, Xn, n_snow_pos, total_cells, total_pos = [], [], 0, 0, 0
     for y in years:
-        dates, snow, fs, S, G = fire_features(y, ok, s_static, s_weight, spi, f, clim)
+        dates, snow, fs, S, G = fire_features(y, ok, s_static, s_weight, prz, f, clim)
         obs = L.obs_year("fire", y, dates)[:, ok]
         hit = (obs > 0) & np.isfinite(obs)
         total_cells += hit.size
@@ -256,13 +262,13 @@ def fire():
     f = FEAT.of(section("fire"))
     print("cells in Mongolia", int(ok.sum()), "| features", f)
     train_idx = [y - 2001 for y in FIRE_TRAIN]
-    spi = monthly_spi(train_idx)
+    prz = monthly_precip_z(train_idx)
     hot = fire_counts(FIRE_TRAIN)
     S0, w0 = susceptibility(s, ok, FIRE_TRAIN, hot)
     # The test must not see its own years, so a climatology for the split comes from the training years only
     # (2001-2017); production below uses the stored 2001-2020 one (model_veg_<veg>.npz).
     clim0 = FEAT.climatology(f["veg"], FIRE_TRAIN) if FEAT.needs_climatology(f) else None
-    Xp, Xn, base, _ = fire_collect(FIRE_TRAIN, ok, S0, w0, spi, neg_rate, f, clim0)
+    Xp, Xn, base, _ = fire_collect(FIRE_TRAIN, ok, S0, w0, prz, neg_rate, f, clim0)
     print("train positives", len(Xp), "negatives kept", len(Xn), "base rate", base)
     Xall = np.vstack([Xp, Xn])
     yv = np.r_[np.ones(len(Xp)), np.zeros(len(Xn))]
@@ -275,7 +281,7 @@ def fire():
     hp, hn = [], []
     alt = dict(fwi=([], []), s=([], []))
     for y in FIRE_TEST:
-        dates, snow, fs, S, G = fire_features(y, ok, S0, w0, spi, f, clim0)
+        dates, snow, fs, S, G = fire_features(y, ok, S0, w0, prz, f, clim0)
         obs = L.obs_year("fire", y, dates)[:, ok]
         hit = (obs > 0) & np.isfinite(obs)
         P = predict(fire_design(fs, S, G), b).reshape(fs.shape)
@@ -299,13 +305,13 @@ def fire():
 
     # Production: same model, refitted on every year.
     all_idx = list(range(len(YEARS)))
-    spi = monthly_spi(all_idx)
+    prz = monthly_precip_z(all_idx)
     hot = fire_counts(YEARS)
     S1, w1 = susceptibility(s, ok, YEARS, hot)
-    Xp, Xn, base1, _ = fire_collect(YEARS, ok, S1, w1, spi, neg_rate, f)
+    Xp, Xn, base1, _ = fire_collect(YEARS, ok, S1, w1, prz, neg_rate, f)
     Xall = np.vstack([Xp, Xn])
     b1 = logistic_fit(design3(Xall), np.r_[np.ones(len(Xp)), np.zeros(len(Xn))], np.r_[np.ones(len(Xp)), np.full(len(Xn), 1 / neg_rate)])
-    np.savez_compressed(os.path.join(HERE, "model_fire.npz"), S=S1.astype(np.float32), w=w1, spi_mu=spi[1].astype(np.float32), spi_sd=spi[2].astype(np.float32))
+    np.savez_compressed(os.path.join(HERE, "model_fire.npz"), S=S1.astype(np.float32), w=w1, spi_mu=prz[1].astype(np.float32), spi_sd=prz[2].astype(np.float32))  # key names kept: the stored file is read by the daily job
     save_model("fire", dict(beta=b1.tolist(), base=base1, verification=v, u_model=u_model, beta_test_split=b.tolist(), features=f))
 
 
@@ -452,12 +458,12 @@ def compare_fire(vs):
     table susceptibility only -> + FWI -> + NDVI (on the first variant). Climatologies from the training years only."""
     s, ok = mongolia()
     neg_rate = 0.01
-    spi = monthly_spi([y - 2001 for y in FIRE_TRAIN])
+    prz = monthly_precip_z([y - 2001 for y in FIRE_TRAIN])
     S0, w0 = susceptibility(s, ok, FIRE_TRAIN, fire_counts(FIRE_TRAIN))
     clims = {f["veg"]: FEAT.climatology(f["veg"], FIRE_TRAIN) for f in vs if FEAT.needs_climatology(f)}
     rows_p, rows_n, total_cells, total_pos = [], [], 0, 0
     for y in FIRE_TRAIN:
-        dates, snow, fs, S, _ = fire_features(y, ok, S0, w0, spi, FEAT.LEGACY)
+        dates, snow, fs, S, _ = fire_features(y, ok, S0, w0, prz, FEAT.LEGACY)
         Gs = [fire_features_G(y, dates, ok, f, clims.get(f["veg"])) for f in vs]
         obs = L.obs_year("fire", y, dates)[:, ok]
         hit = (obs > 0) & np.isfinite(obs)
@@ -480,7 +486,7 @@ def compare_fire(vs):
             fits[j, step] = logistic_fit(X[:, cols], yv, wv)
     hist = {k: Hist() for k in fits}
     for y in FIRE_TEST:  # one year at a time: the design of a whole year is a few hundred MB
-        dates, snow, fs, S, _ = fire_features(y, ok, S0, w0, spi, FEAT.LEGACY)
+        dates, snow, fs, S, _ = fire_features(y, ok, S0, w0, prz, FEAT.LEGACY)
         obs = L.obs_year("fire", y, dates)[:, ok]
         hit = (obs > 0) & np.isfinite(obs)
         for j, f in enumerate(vs):

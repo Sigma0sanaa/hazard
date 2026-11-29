@@ -2,19 +2,38 @@
 
 This is a monitoring and education aid. **It is not an official warning system.** Follow NAMEM and the National Emergency Management Agency for decisions.
 
-1. **Indices, not probabilities.** Scores rank conditions; they are not calibrated against observed floods, fires or dust events in Mongolia.
-2. **Heuristic thresholds.** Wind, rain, CAMS and flood breakpoints are documented but uncalibrated. A ±20 % change moves up to 45 % of synthetic cases to another class (`METHODS.md`).
-3. **Coarse points.** 22 aimag centres, model cells of 5–45 km. Local cloudbursts, valley floods and point dust events are missed; the south of a large aimag can differ from its centre.
-4. **Forecast, not observation.** Scores come from model forecasts. Satellite layers are observations with a delay of about one day (VIIRS/MODIS true colour) and are not used inside the score.
-5. **No Sentinel/Landsat analytics yet.** HLS tiles show Sentinel-2/Landsat imagery; flood extent from Sentinel-1 SAR, burn-scar mapping and NDVI fuel state are not computed.
-6. **Fire index limits.** FWI ignores fuel and ignition; a 92-day spin-up may under-estimate drought codes.
-7. **Dust limits.** No soil or vegetation data; CAMS dust is a model.
-8. **Flood limits.** GloFAS snaps to the largest river within about 5 km and may not match the local river; ice-jam and snowmelt-driven floods are only partly captured through GloFAS discharge.
+The national layers come from the Earth Engine pipeline (`pipeline/`) on a 0.1° grid since 2026-11. The points below
+describe that version; the methods window of each hazard on the page has the full list. (Until 2026-11 this list
+described the earlier site with 22 aimag centres and Open-Meteo forecasts; that code is still used by the polygon tool,
+`js/risk.js`.)
+
+1. **Calibrated against satellites, not against the ground.** Fire and dust scores are chances fitted to satellite
+   records (MODIS FIRMS active fire; TROPOMI aerosol index anomaly ≥ 1) and tested on later years (fire 2018–2025:
+   AUC 0.900; dust 2024–2026, March–May: AUC 0.687; `pipeline/model.json`). Those records miss small, short and
+   cloud-covered events, and the aerosol index sees transported dust and smoke as well as local dust. Only dzud is
+   checked against losses on the ground (NSO, `docs/DZUD_CHECK.md`). Flood is not fitted at all: return periods per
+   cell, checked against 12 Global Flood Database events (AUC 0.685, 5 of 12 reached 60).
+2. **Where the fire skill comes from.** The static susceptibility map alone gives AUC 0.883 on the fire test; FWI and
+   NDVI add about 0.017. A score of 60 or more flags a wide zone, not the day's fire (FAR 0.999). `calibrate.py compare`
+   measures what each part adds (`METHODS.md`, vegetation inputs).
+3. **Heuristic thresholds remain.** The 6 m/s dust onset, the flood gate of 5–20 mm and the return-period breakpoints
+   are documented but not fitted; the dNBR classes of the burned-area check were set in North American forest.
+4. **Coarse cells.** 0.1° (about 8 × 11 km). Local cloudbursts, valley floods and point dust sources are smoothed out.
+5. **Sentinel and Landsat only in the detailed checks.** Sentinel-1 flood extent, Sentinel-2 burned area and severity
+   (dNBR, RBR) and the Sentinel-2 ground of the dust check are computed for an area the user draws; they do not enter
+   the national score. The national models use MODIS MCD43A4 NDVI and STI (500 m) of the previous month.
+6. **Fire index limits.** FWI ignores fuel and ignition. Greenness enters as the NDVI of the previous month; the
+   anomaly and quality-masked versions are ready but not fitted yet (`pipeline/features.py`).
+7. **Dust limits.** In the current fit NDVI and soil water raise the chance of dust and bare ground lowers it, against
+   physics; the masked vegetation inputs are meant to test whether snow-contaminated composites cause it. No soil
+   texture or roughness data.
+8. **Precipitation z-score, not SPI.** The dryness term of the fire susceptibility is a z-score of monthly ERA5-Land
+   rain with no gamma fit, so dry months rarely reach the severe class.
 9. **Time zone.** All days use Ulaanbaatar time (UTC+8). Western aimags that legally use UTC+7 differ by one hour at the noon observation, which has a negligible effect on FWI.
 10. **Untested against live services.** See `DATA_SOURCES.md`.
 
 ## Added with the polygon and mine tools
-* Update 2026-11: risk zones now come from Earth Engine, computed on a schedule into files (see `GEE_DATA_FORMAT.md`). Points 1–5 above described the earlier version with 22 aimag centres; current limits are in the methods window of each hazard on the page. The mine plume wind still comes from Open-Meteo.
+* Update 2026-11: risk zones now come from Earth Engine, computed on a schedule into files (see `GEE_DATA_FORMAT.md`); the points at the top were rewritten for it on 2026-11-29. The mine plume wind still comes from Open-Meteo.
 * Households in the soum and plume tools come from OpenStreetMap only. They are a lower bound in the remote Gobi. Detecting gers and seasonal camps from Sentinel-2 or high-resolution imagery would need Earth Engine or a machine-learning building dataset and is not done.
 * The plume model is a screening tool: no terrain, no stability changes during the day, no dust emission model for the real pits and roads, no validation against measured PM10. Do not use it for legal or health decisions.
 
@@ -28,8 +47,8 @@ This is a monitoring and education aid. **It is not an official warning system.*
 * **Downloads.** Map images draw the base imagery, risk colours, soums, plume and camps. Other satellite overlays are not drawn. JPG, PNG and the map GeoTIFF are placed in Web Mercator and keep their labels, so that the error stays on them. The JPG+JGW layer has no labels, for laying over other data; its error is in the README and the `.aux.xml`. A map from this site is not an official document.
 * **Files inside a ZIP.** ArcGIS Pro and ENVI do not open files from inside a ZIP, and a `.shp` needs its `.shx`, `.dbf` and `.prj` next to it. Unzip first; the README in every download says so.
 * **ENVI.** GeoTIFF and Shapefile are the formats for ENVI. GeoJSON and images with world files are not offered for it. Only the IDL readers were tested, not ENVI itself.
-* **Detailed flood mapping.** Radar change marks land that turns dark, not only water: in Mongolian grassland, haymaking and drying in late summer produced false floods over 100 km² in a test, and cities give scattered false points. Only radar flood confirmed by Sentinel-2 within ±3 days is shown as confirmed, and clouds often prevent the check. Water under grass or trees is missed by Sentinel-2 and partly by radar. Sentinel-1 left most of Mongolia without scenes in 2022–2024. The depth uses a surface model with trees and buildings, so it can be too shallow there, and it has not been compared with any measurement. The check computed on the page uses the Planetary Computer's terrain-corrected radar, for which the threshold of 1.20 was set on only three floods; it depends on that free service staying open, downloads 3–20 MB per run and gives no water depth.
-* **Burned area mapping.** The dNBR classes were set for North American forests; steppe fires show as low severity even when the grass burned completely. Spring images with snow or melt water make unburned land look burned, which is why spring fires use the previous autumn as the pre-fire image; land that changed between autumn and spring for other reasons (ploughing, grazing to bare soil) can still show as burned. Fast green-up after a spring fire hides it within weeks. Agreement was checked against MODIS, which is itself coarse, not against field surveys.
+* **Detailed flood mapping.** Radar change marks land that turns dark, not only water: in Mongolian grassland, haymaking and drying in late summer produced false floods over 100 km² in a test, and cities give scattered false points. Only radar flood confirmed by Sentinel-2 within ±3 days is shown as confirmed, and clouds often prevent the check. Water under grass or trees is missed by Sentinel-2 and partly by radar. Sentinel-1 left most of Mongolia without scenes in 2022–2024. The depth uses a surface model with trees and buildings, so it can be too shallow there, and it has not been compared with any measurement. The check computed on the page uses the Planetary Computer's terrain-corrected radar, for which the threshold of 1.20 was set on only three floods; it depends on that free service staying open, downloads 3–20 MB per run and gives no water depth. Since 2026-11-29 the Sentinel-2 water limit is the Otsu threshold of each area within 0–0.5 (the old 0 is the floor, so it can only be stricter; the bounds and the 500-pixel minimum are guards, not fitted values), and NIR above 0.11 is not water (snow and bright ground pass MNDWI). Each run shows the F1 of the old rule beside the new one; the change has not been measured on the three test floods yet.
+* **Burned area mapping.** The dNBR classes were set for North American forests; steppe fires show as low severity even when the grass burned completely. Since 2026-11-29 burned land that MODIS MCD12Q1 calls grassland (IGBP 10, 500 m, latest year up to the fire) is reported apart with its severity called provisional; no steppe limits were made, and MCD12Q1 itself is coarse and can be a year or more old. RBR (Parks et al. 2014) is given without classes; its advantage over dNBR was measured in western US conifer forest (R² 0.786 against 0.761), not in Mongolia. NBR from B8A is an option; the MODIS checks were made with B08. Spring images with snow or melt water make unburned land look burned, which is why spring fires use the previous autumn as the pre-fire image; land that changed between autumn and spring for other reasons (ploughing, grazing to bare soil) can still show as burned. Fast green-up after a spring fire hides it within weeks. Agreement was checked against MODIS, which is itself coarse, not against field surveys.
 * **Burned area on the page.** Each median uses only the 4 clearest Sentinel-2 passes, so a period with many partly cloudy days keeps more cloud gaps than the App, and part of the burn can move between the low and moderate-low classes. Active fire is MODIS only (1 km, two passes a day), so small or short fires seen by VIIRS in FIRMS are missed. It depends on the free Planetary Computer.
 * **Satellite check of dust.** All three sources are coarse (5.5 km, 5.6 km, 44 km) and see one moment of the day (about 13:30) or a model. Dust under cloud or at night is missed, as the March 2021 storm was. The aerosol index cannot tell dust from smoke and is weak for dust near the ground. The MODIS split-window difference turns negative over clear spring desert. CAMS dust exists only from 2021-06-24 and was far too low on the storm days tested. The 0.05° MODIS grid is much coarser than the 1 km data of the NUM studies the user cited.
 * **Dust check on the page.** It shows the conditions for dust (bare dry ground and wind), not dust itself. The wind is the mean of nine model points (ERA5 at about 25 km, or a forecast), so gusty local winds in a valley or on a slope are smoothed out; the strongest gust is reported apart. The Sentinel-2 image can be up to 30 days older than the day, so fresh snow or green-up after it is missed (snow on the day comes from the weather data instead). The NDVI limits were not fitted to Mongolian dust events. CAMS dust for the days before mid-2022 is often missing in Open-Meteo.
