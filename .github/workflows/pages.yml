@@ -46,6 +46,8 @@ jobs:
           cp sitemap.xml google692f6804d2dc0f57.html _site/
           cp -r manifest.webmanifest sw.js icons _site/  # installing as an app (js/install.js)
           touch _site/.nojekyll
+          # every style and script address carries the commit, so a browser never mixes two versions (scripts/stamp-version.mjs)
+          node scripts/stamp-version.mjs _site "${GITHUB_SHA::12}"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
