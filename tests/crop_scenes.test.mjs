@@ -45,6 +45,13 @@ export async function check() {
   yes("second call reads only the new date", reads === 3 && b.length === 3 && b[2].mean === 0.21);
   const c = await seasonSeries(field, "ndvi", 2026, store, { listPasses: async () => [{ date: "2026-07-01", share: 0.3, items: [] }], meanOf: async () => { reads++; return { mean: 1 }; } });
   yes("cloudy passes are not read", reads === 3 && c.every((r) => r.date !== "2026-07-01"));
+
+  // new passes are read several at a time, not one after another
+  let now = 0, most = 0;
+  const slow = { listPasses: async () => ["06-01", "06-05", "06-09", "06-13", "06-17", "06-21"].map((d) => ({ date: `2025-${d}`, share: 1, items: [] })),
+    meanOf: async () => { now++; most = Math.max(most, now); await new Promise((r) => setTimeout(r, 5)); now--; return { mean: 0.5 }; } };
+  const par = await seasonSeries({ id: "f2" }, "ndvi", 2025, store, slow);
+  yes("reads run side by side", most > 1 && par.length === 6);
   return out;
 }
 

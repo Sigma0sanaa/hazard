@@ -12,6 +12,17 @@ export const SEASON = { from: "04-01", to: "10-31" };
 const COARSE_M = 60;            // the clear share is judged on a 60 m grid: SCL itself is 20 m, and the field is small
 
 const SCL_QUERY = { assets: "SCL", rescale: "0,255" };
+const PARALLEL = 6;      // requests to the data API at once
+const SERIES_M = 20;     // the season curve is a field mean: 20 m pixels give the same mean for a quarter of the bytes
+
+/** fn over `list`, at most `n` at a time; results in the order of `list`. */
+export async function mapLimit(list, n, fn) {
+  const out = new Array(list.length);
+  let next = 0;
+  const worker = async () => { while (next < list.length) { const k = next++; out[k] = await fn(list[k], k); } };
+  await Promise.all(Array.from({ length: Math.min(n, list.length) }, worker));
+  return out;
+}
 const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 /** Share of the field's pixels (mask 1) whose scene class is not cloud, shadow, snow or missing; null with no data. */
@@ -58,19 +69,15 @@ export async function seasonPasses(field, year, now = Date.now(), store = null) 
   const items = await search("sentinel-2-l2a", box, from, to);
   const key = `${field.id}:scl:${year}`, known = (await store?.cacheGet(key)) ?? {};
   const cg = makeGrid(box, COARSE_M), cm = fieldMask(field, cg);
-  const out = [];
-  for (const p of passes(items)) {
-    const date = iso(p.t0);
-    if (!(date in known)) known[date] = clearShare(await sclOn(cg, p.items), cm);
-    out.push({ date, items: p.items, share: known[date] });
-  }
+  const ps = passes(items);
+  await mapLimit(ps, PARALLEL, async (p) => { const date = iso(p.t0); if (!(date in known)) known[date] = clearShare(await sclOn(cg, p.items), cm); });
   await store?.cachePut(key, known);
-  return out;
+  return ps.map((p) => ({ date: iso(p.t0), items: p.items, share: known[iso(p.t0)] }));
 }
 
 /** Index `id` of one pass on the field's grid; pixels outside the field or under cloud are NaN. */
-export async function indexRaster(field, pass, id) {
-  const ix = indexById(id), g = makeGrid(fieldBox(field), ix.scale), mask = fieldMask(field, g);
+export async function indexRaster(field, pass, id, scale = indexById(id).scale) {
+  const g = makeGrid(fieldBox(field), scale), mask = fieldMask(field, g);
   let values = null;
   for (const it of pass.items) values = await floatOnGrid(g, it, indexQuery(id, it), values);
   values = ensure(values, g);
@@ -84,14 +91,11 @@ export async function indexRaster(field, pass, id) {
  * network steps in the tests. */
 export async function seasonSeries(field, id, year, store, io = null) {
   const listPasses = io?.listPasses ?? ((f, y) => seasonPasses(f, y, Date.now(), store));
-  const meanOf = io?.meanOf ?? (async (f, p, ix) => { const r = await indexRaster(f, p, ix); return fieldStats(r.values, r.mask); });
+  const meanOf = io?.meanOf ?? (async (f, p, ix) => { const r = await indexRaster(f, p, ix, Math.max(SERIES_M, indexById(ix).scale)); return fieldStats(r.values, r.mask); });
   const key = `${field.id}:${id}:${year}`, cached = (await store.cacheGet(key)) ?? [];
   const have = new Map(cached.map((r) => [r.date, r]));
-  for (const p of await listPasses(field, year)) {
-    if (have.has(p.date) || p.share === null || p.share < CLEAR_MIN) continue;
-    const s = await meanOf(field, p, id);
-    if (s) have.set(p.date, { date: p.date, mean: s.mean });
-  }
+  const todo = (await listPasses(field, year)).filter((p) => !have.has(p.date) && p.share !== null && p.share >= CLEAR_MIN);
+  await mapLimit(todo, PARALLEL, async (p) => { const s = await meanOf(field, p, id); if (s) have.set(p.date, { date: p.date, mean: s.mean }); });
   const series = [...have.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
   await store.cachePut(key, series);
   return series;
