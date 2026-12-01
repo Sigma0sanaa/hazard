@@ -251,7 +251,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   /* ---------------------------------------------------------------- one field */
   async function openField(id) {
     draw.stop();
-    st.id = id; st.view = "field"; st.tab = "index"; st.msg = ""; st.layer = "index"; st.extra = null; st.points = null;
+    st.id = id; st.view = "field"; st.tab = "index"; st.msg = ""; st.pick = false; st.layer = "index"; st.extra = null; st.points = null;
     const f = current();
     st.indexId = defaultIndex({ sown: f.sown, day: st.day });
     st.season = null; st.passes = null; st.latest = null; st.raster = null; st.series = null; st.past = null; st.weather = null; st.soilInfo = undefined; st.wet = null; st.change = null; st.dayDirty = false;
@@ -555,20 +555,47 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     catch (e) { say(T().failed + e.message); } finally { busy(false); }
   }
 
+  /* ---------------------------------------------------------------- layer picker */
+  /** The name under an index's code, without repeating the code: "RECI (red-edge chlorophyll)" → "red-edge chlorophyll". */
+  function ixName(id) {
+    const ix = indexById(id), n = ix.name[getLang()] ?? ix.name.mn, code = id.toUpperCase();
+    if (n.toUpperCase() === code) return "";
+    const m = n.match(/^(.*?)\s*\(([^)]*)\)$/);
+    if (m && m[1].toUpperCase() === code) return m[2];
+    if (m && m[2].toUpperCase() === code) return m[1];
+    return n;
+  }
+  function pickLayer(v) {
+    st.pick = false;
+    if (v === "x:smi") setTab("wet"); else if (v.startsWith("x:")) setLayer(v.slice(2)); else setIndex(v);
+  }
+  /** The layer menu: a button with the layer shown, opening the groups as two columns of tiles in the panel itself
+   * (the browser's own list was long, grey and hard to read). */
+  function layerPicker(cur) {
+    const t = T();
+    const label = cur.startsWith("x:") ? [t[cur.slice(2)], ""] : [cur.toUpperCase(), ixName(cur)];
+    const tile = (v, code, name) => el("button", { type: "button", class: "ix-tile" + (v === cur ? " on" : ""), "aria-pressed": String(v === cur), title: name || code, onclick: () => pickLayer(v) },
+      el("b", { text: code }), name ? el("small", { text: name }) : null);
+    const group = (title, tiles) => [el("div", { class: "ix-grp", text: title }), el("div", { class: "ix-grid" }, ...tiles)];
+    const btn = el("button", { type: "button", class: "ix-btn", "aria-expanded": String(Boolean(st.pick)), "aria-label": t.layer, onclick: () => { st.pick = !st.pick; render(); } },
+      el("span", { class: "ix-cap", text: t.layer }), el("b", { text: label[0] }), label[1] ? el("span", { class: "ix-sub", text: label[1] }) : null, el("i", { class: "ix-car", text: st.pick ? "▴" : "▾" }));
+    return el("div", { class: "ix-pick" }, btn, st.pick ? el("div", { class: "ix-menu", role: "group", "aria-label": t.layer },
+      ...group(t.grp_veg, GROUPS.veg.map((id) => tile(id, id.toUpperCase(), ixName(id)))),
+      ...group(t.grp_moist, [...GROUPS.moist.map((id) => tile(id, id.toUpperCase(), ixName(id))), tile("x:smi", "SMI", t.smi.replace(/^SMI\s*·\s*/, ""))]),
+      ...group(t.grp_other, ["sat", "prod", "soilb", "elev"].map((k) => tile("x:" + k, t[k], "")))) : null);
+  }
+  // the menu closes on Escape or a tap anywhere else; on "click", after the tapped control has done its own work, so
+  // a tap on a tab or button of the panel is not lost to a redraw under the finger
+  const closePick = (e) => { if (st.pick && (e.type === "keydown" ? e.key === "Escape" : !e.target.closest?.(".ix-pick"))) { st.pick = false; render(); } };
+  document.addEventListener("click", closePick);
+  document.addEventListener("keydown", closePick);
+
   function fieldView() {
     const t = T(), f = current();
     if (!f) { st.view = "list"; return listView(); }
     const yr = yearNow(), fallow = f.fallowYears.includes(yr), past = st.day !== today();
     const cur = st.layer === "index" ? st.indexId : "x:" + st.layer;
-    const opt = (id) => el("option", { value: id, text: `${id.toUpperCase()} · ${indexById(id).name[getLang()] ?? indexById(id).name.mn}`, selected: cur === id });
-    const xopt = (k) => el("option", { value: "x:" + k, text: t[k], selected: cur === "x:" + k });
-    const sel = el("select", { class: "field", "aria-label": t.layer, onchange: (e) => {
-      const v = e.target.value;
-      if (v === "x:smi") setTab("wet"); else if (v.startsWith("x:")) setLayer(v.slice(2)); else setIndex(v);
-    } },
-      el("optgroup", { label: t.grp_veg }, ...GROUPS.veg.map(opt)),
-      el("optgroup", { label: t.grp_moist }, ...GROUPS.moist.map(opt), xopt("smi")),
-      el("optgroup", { label: t.grp_other }, ...["sat", "prod", "soilb", "elev"].map(xopt)));
+    const sel = layerPicker(cur);
     const coloring = el("label", { class: "crop-lab" }, t.coloring, el("select", { class: "field", onchange: (e) => { st.scale = e.target.value; setTab("index"); } },
       el("option", { value: "absolute", text: t.col_std, selected: st.scale === "absolute" }), el("option", { value: "relative", text: t.col_con, selected: st.scale === "relative" })));
     const tabs = el("div", { class: "crop-tabs" }, ...[["index", t.tab_index], ["change", t.tab_change], ["wet", t.tab_wet], ["3d", t.tab_3d]].map(([k, label]) =>

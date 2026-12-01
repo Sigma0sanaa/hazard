@@ -61,3 +61,20 @@ body.crop #legend, body.crop #t-view, body.crop #modes, body.crop #soum-box, bod
 .cw-table th:first-child, .cw-table td:first-child { border-left: 0; color: var(--ink2); }
 .cw-table th small { display: block; color: var(--muted); font-weight: 400; }
 .cw-sign { display: block; font-size: 20px; margin-top: 4px; }
+/* the layer menu (js/crop/panel.js layerPicker): a button, then two columns of tiles in the panel's own dark glass */
+.ix-pick { margin: 6px 0; }
+.ix-btn { width: 100%; display: grid; grid-template-columns: 1fr auto; grid-template-areas: "cap car" "code car" "sub car"; align-items: center; text-align: left; gap: 0 8px; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, .06); color: var(--ink); }
+.ix-btn:hover, .ix-btn[aria-expanded="true"] { background: rgba(255, 255, 255, .11); border-color: rgba(255, 255, 255, .3); }
+.ix-cap { grid-area: cap; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.ix-btn b { grid-area: code; font-size: 15px; }
+.ix-sub { grid-area: sub; font-size: 12px; color: var(--ink2); }
+.ix-car { grid-area: car; font-style: normal; font-size: 13px; color: var(--ink2); }
+.ix-menu { margin-top: 6px; padding: 4px 8px 8px; max-height: min(52vh, 430px); overflow-y: auto; border-radius: 12px; border: 1px solid var(--line); background: rgba(14, 17, 20, .92); scrollbar-width: thin; }
+.ix-grp { margin: 8px 2px 5px; font-size: 10.5px; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+.ix-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.ix-tile { display: grid; align-content: start; gap: 1px; min-height: 40px; padding: 6px 8px; text-align: left; border-radius: 8px; border: 1px solid var(--line2); background: rgba(255, 255, 255, .05); color: var(--ink); }
+.ix-tile b { font-size: 12.5px; letter-spacing: .02em; }
+.ix-tile small { font-size: 11px; line-height: 1.25; color: var(--ink2); }
+.ix-tile:hover { background: rgba(255, 255, 255, .12); border-color: var(--line); }
+.ix-tile.on { background: var(--ink); color: #101214; border-color: var(--ink); }
+.ix-tile.on small { color: #3b3f44; }
