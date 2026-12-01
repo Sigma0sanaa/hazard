@@ -30,6 +30,7 @@ import { createViewer } from "./aoi/viewer.js";
 import { createSim3d, LIMITS as LIMITS_3D } from "./sim3d/panel.js";
 import { drawingMark } from "./logo.js";
 import { requireAuth } from "./gate.js";
+import { initInstall, renderInstall } from "./install.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -79,6 +80,7 @@ function renderStatic() {
   $("t-mine").textContent = t("mine");
   $("t-veg").textContent = t("veg"); // the vegetation box under the wind and dust model
   state.vegBox?.render();
+  renderInstall($("install"), { t, dlg: $("dlg") });
   $("t-footer").textContent = t("footer");
   $("t-copy").textContent = t("copyright");
   state.map?.attributionControl.setPrefix(t("copyright"));
@@ -775,6 +777,7 @@ async function loadBasics() {
 
 async function boot() {
   initSatState();
+  initInstall(() => renderInstall($("install"), { t, dlg: $("dlg") })); // installing as an app on a phone or a laptop
   // the menu opens on wide screens unless the user folded it away last time; on narrow screens it waits for the button
   state.sideOpen = window.innerWidth > 1000 && store.get("hw.side") !== "0";
   state.menuOpen = false;

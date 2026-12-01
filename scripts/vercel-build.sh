@@ -16,6 +16,7 @@ rm -rf "$SITE"
 mkdir "$SITE"
 cp -r index.html css js vendor data docs "$SITE"/
 cp sitemap.xml google692f6804d2dc0f57.html "$SITE"/
+cp -r manifest.webmanifest sw.js icons "$SITE"/  # installing as an app (js/install.js)
 
 # Latest Earth Engine data from the branch gee-data
 url="https://codeload.github.com/$OWNER/$REPO/tar.gz/refs/heads/gee-data"
