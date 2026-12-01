@@ -242,7 +242,7 @@ button { cursor: pointer; }
 .dlg a { color: #8fbdf2; }
 .dlg-x { position: absolute; right: 14px; top: 12px; width: 30px; height: 30px; background: none; border: 1px solid var(--line); border-radius: 50%; }
 .dlg-x:hover { background: rgba(255, 255, 255, .12); }
-.dlg.gate { width: min(420px, calc(100vw - 32px)); background: rgba(20, 24, 28, .5); -webkit-backdrop-filter: blur(18px) saturate(150%); backdrop-filter: blur(18px) saturate(150%); box-shadow: 0 8px 28px rgba(0, 0, 0, .3); }
+.dlg.gate { width: min(420px, calc(100vw - 32px)); background: rgba(90, 94, 98, .55); border-color: rgba(255, 255, 255, .22); -webkit-backdrop-filter: blur(18px) saturate(150%); backdrop-filter: blur(18px) saturate(150%); box-shadow: 0 8px 28px rgba(0, 0, 0, .3); }
 .dlg.gate .lead { color: var(--ink); }
 .dlg.gate::backdrop { background: rgba(0, 0, 0, .2); }
 .gate-act { display: flex; justify-content: flex-end; margin-top: 14px; }
