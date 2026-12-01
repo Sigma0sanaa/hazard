@@ -16,6 +16,7 @@ import { initRectDraw } from "./rectdraw.js";
 import { createCropPanel } from "./crop/panel.js";
 import { openField3d } from "./crop/field3d.js";
 import { addDays, initDateBar } from "./datebar.js";
+import { enhanceDateFields } from "./calendar.js";
 import { boxCells, cellsLevel } from "./stats.js";
 import { chanceScale, dayReport, highDaySeries, longReport, monthSeries } from "./area.js";
 import { createStatsPanel } from "./statspanel.js";
@@ -870,6 +871,7 @@ async function boot() {
     onResult: () => { state.downloads?.refresh(); if (state.showRisk) setShowRisk(false); }, // the nationwide layer would cover the result
     campsFor: async (box) => { const a = await loadCamps(); return a ? campsInside(a, box) : null; } });
   $("view-veg").replaceChildren(state.vegBox.el);
+  enhanceDateFields();
   state.dateBar = initDateBar($("datebar"), { onChange: setDate, text: t, monthName: (m) => t("months")[m - 1] });
   state.downloads = initDownloads({ box: $("dl-menu"), state, t, frameNow, uFrameNow, classOf, classLabel, classes: classesNow, soumsReady, borders: activeBorders, busy,
     detailLayers: () => [({ flood: state.floodBox, fire: state.fireBox, dust: state.dustBox })[state.hazard]?.layer(), state.hazard === "dust" ? state.vegBox?.layer() : null].filter(Boolean) });
