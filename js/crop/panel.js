@@ -160,8 +160,8 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
         el("b", { text: f.name }), el("span", { text: `${t.crops[f.crop] ?? f.crop} · ${Math.round(fieldHa(f))} ${t.ha}` }), statusOf(f))));
     const head = st.fields.length ? el("div", { class: "crop-mon" },
       el("span", { text: st.mon ? fill(t.mon_busy, { k: st.mon.done, n: st.mon.n }) : fill(t.mon_head, { n, m: st.fields.length, d: st.day }) }),
-      el("button", { type: "button", class: "linkish", text: allOn ? t.mon_none : t.mon_all, onclick: () => setWatch(st.fields.map((f) => f.id), !allOn) }),
-      el("button", { type: "button", class: "linkish", text: t.mon_refresh, disabled: !n || Boolean(st.mon), onclick: () => refreshWatched(true) })) : null;
+      el("button", { type: "button", class: "btn", text: allOn ? t.mon_none : t.mon_all, onclick: () => setWatch(st.fields.map((f) => f.id), !allOn) }),
+      el("button", { type: "button", class: "btn", text: t.mon_refresh, disabled: !n || Boolean(st.mon), onclick: () => refreshWatched(true) })) : null;
     return [
       el("h3", { text: t.title }),
       head,
@@ -446,7 +446,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
       svg("svg", { class: "chart crop-chart", viewBox: `0 0 ${W} ${H}` }, ...months,
         ...(st.past ?? []).map((p) => line(p.series, "past")), line(st.series ?? [], "now"),
         ...(st.series ?? []).map((r) => svg("circle", { class: r.date === st.latest?.date ? "sel" : null, cx: x(r.date), cy: y(r.mean), r: r.date === st.latest?.date ? 3.5 : 2 }))),
-      st.past ? el("p", { class: "note small", text: t.past_note }) : el("button", { type: "button", class: "linkish", text: t.past, onclick: loadPast }),
+      st.past ? el("p", { class: "note small", text: t.past_note }) : el("button", { type: "button", class: "btn past", text: t.past, onclick: loadPast }),
     ];
   }
 
@@ -657,7 +657,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     } else if (st.tab === "wet") body = [wetBlock()];
     else body = [];
     return [
-      el("button", { type: "button", class: "linkish", text: t.back, onclick: () => { st.id = null; st.view = "list"; st.token++; overlay.clearLayers(); drawOutlines(); render(); refreshWatched(); } }),
+      el("button", { type: "button", class: "btn back", text: t.back, onclick: () => { st.id = null; st.view = "list"; st.token++; overlay.clearLayers(); drawOutlines(); render(); refreshWatched(); } }),
       el("h3", { text: f.name }),
       el("p", { class: "note small", text: `${t.crops[f.crop] ?? f.crop} · ${Math.round(fieldHa(f))} ${t.ha}${f.sown ? ` · ${t.sown}: ${f.sown}` : ""}` }),
       el("div", { class: "crop-row" },
