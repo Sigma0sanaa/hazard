@@ -37,6 +37,10 @@ body.crop #legend, body.crop #t-view, body.crop #modes, body.crop #soum-box, bod
 .crop-msg { border-left: 3px solid var(--accent); padding-left: 8px; }
 .crop-app .note.warn { color: var(--warn); }
 .leaflet-container.is-poly { cursor: crosshair; }
+.crop-draw-stat { min-height: 1.3em; margin: 4px 0; font-weight: 600; }
+.crop-app .note.ok { color: #6fd17f; }
+/* a corner of a field being mended: a large yellow dot, easy to catch with a finger */
+.poly-handle { background: #ffeb3b; border: 2px solid #101214; border-radius: 50%; box-sizing: border-box; cursor: grab; box-shadow: 0 0 0 3px rgba(255, 235, 59, .35); }
 .crop-raster { image-rendering: pixelated; }
 .crop3d { position: fixed; z-index: 1200; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(900px, 94vw); height: min(640px, 86vh); display: flex; flex-direction: column; border-radius: 14px; padding: 8px 10px; background: var(--glass-strong); }
 .crop3d header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
