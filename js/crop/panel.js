@@ -41,7 +41,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   const dayEnd = () => Math.min(Date.now(), Date.parse(st.day + "T23:59:59Z"));
   const yearNow = () => seasonYear(st.day);
   const outlines = L.layerGroup(), overlay = L.layerGroup();
-  const draw = initPolyDraw(map, { onDone: (ring) => { st.ring = ring; st.view = "form"; render(); }, onCancel: () => { st.view = "list"; render(); } });
+  const draw = initPolyDraw(map, { snapTo: () => st.fields.map((f) => f.ring), onDone: (ring) => { st.ring = ring; st.view = "form"; render(); }, onCancel: () => { st.view = "list"; render(); } });
   const current = () => st.fields.find((f) => f.id === st.id) ?? null;
   const guard = createGuard(() => [st.id, st.tab, st.layer === "index" ? st.indexId : "x:" + st.layer, st.day, yearNow()]);
   const summaries = new Map(); // field id -> { ix, day, mean, date, delta, at } for the list, of the day it was made for
