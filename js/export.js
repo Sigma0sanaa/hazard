@@ -1,6 +1,6 @@
 /* Redraws what is on screen as an image with legend, scale and the possible error in a corner, and reads the numbers behind it.
  * All of it is built in the browser from the files the page already reads. The file formats are in formats.js. */
-import { maxNativeZoom, tileTemplate } from "./gibs.js";
+import { nativeZoom, tileTemplate } from "./gibs.js";
 import { arrowLength, drawArrow } from "./mapmarks.js";
 
 const loadImage = (url) => new Promise((ok) => {
@@ -32,7 +32,7 @@ export async function drawMap(o) {
   ctx.fillStyle = "#0b0f13";
   ctx.fillRect(0, 0, W, H);
 
-  const z = Math.max(0, Math.min(Math.round(map.getZoom()), maxNativeZoom(o.base.tms)));
+  const z = Math.max(0, Math.min(Math.round(map.getZoom()), nativeZoom(o.base)));
   const b = map.getBounds(), nw = map.project(b.getNorthWest(), z), se = map.project(b.getSouthEast(), z);
   const k = W / (se.x - nw.x);
   const P = (lat, lon) => { const p = map.project([lat, lon], z); return [(p.x - nw.x) * k, (p.y - nw.y) * k]; };

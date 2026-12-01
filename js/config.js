@@ -165,11 +165,23 @@ export const API = {
  * `versions` (newest first) is for a sensor flown on several satellites: each serves the days from its `from` on, because
  * one satellite's record can stop while the sensor carries on. Suomi NPP stops at 2026-11-02 in GIBS, read on 2026-11-07.
  * `from` is the first day of the record; days before it have nothing to show.
+ * `static: true` marks the dateless third-party base maps (not GIBS): `url` is the tile template as it stands, `nativeZoom` the
+ * deepest zoom the server has, `maxZoom` how far the map may be enlarged, `attribution` the HTML credit Leaflet shows.
  */
 export const GIBS = {
   base: "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best",
   wms: "https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi",
   layers: [
+    { key: "topo", kind: "base", static: true, url: "https://tile.opentopomap.org/{z}/{x}/{y}.png", nativeZoom: 17, maxZoom: 17,
+      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, SRTM · © <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)',
+      sensor: "OpenTopoMap", res: "—", source: "OpenTopoMap (CC-BY-SA), © OpenStreetMap contributors, SRTM", when: null },
+    { key: "osm", kind: "base", static: true, url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", nativeZoom: 19, maxZoom: 18,
+      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      sensor: "OpenStreetMap", res: "—", source: "© OpenStreetMap contributors (ODbL)", when: null },
+    // EOX lists zoom 0-14 for the 2024 layer; the row comes before the column in the address.
+    { key: "s2cloudless", kind: "base", static: true, url: "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg", nativeZoom: 14, maxZoom: 17,
+      attribution: '<a href="https://s2maps.eu">Sentinel-2 cloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2024)',
+      sensor: "Sentinel-2 cloudless (EOX)", res: "10 m", source: "Sentinel-2 cloudless by EOX IT Services GmbH, CC BY-NC-SA 4.0, contains modified Copernicus Sentinel data 2024", when: "2024" },
     { key: "truecolor_terra", kind: "base", id: "MODIS_Terra_CorrectedReflectance_TrueColor", ext: "jpg", tms: "GoogleMapsCompatible_Level9", sensor: "MODIS Terra", res: "250 m" },
     { key: "truecolor_aqua", kind: "base", id: "MODIS_Aqua_CorrectedReflectance_TrueColor", ext: "jpg", tms: "GoogleMapsCompatible_Level9", sensor: "MODIS Aqua", res: "250 m", from: "2002-07-03" },
     { key: "truecolor_viirs", kind: "base", ext: "jpg", tms: "GoogleMapsCompatible_Level9", res: "250 m", versions: [

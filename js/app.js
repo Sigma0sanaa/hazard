@@ -5,7 +5,7 @@ import { CLASSES, DETAIL_BASE, DUST_APP_URL, FIRE_APP_URL, FLOOD_APP_URL, GIBS, 
 import { SOURCES } from "./sources.js";
 import { T } from "./i18n.js";
 import { U } from "./ui_text.js";
-import { firstDate, hasDay, lastDay, makeLayer, newestImageDate, periodStart, utcDate, versionAt } from "./gibs.js";
+import { firstDate, hasDay, initialBase, lastDay, makeLayer, newestImageDate, periodStart, thumbUrl, tilesFailing, utcDate, versionAt } from "./gibs.js";
 import { initTools } from "./tools.js";
 import { decode, loadCube, loadDaily, loadManifest } from "./dataset.js";
 import { dzudParts, inSeason, loadDzudDay } from "./dzud.js";
@@ -51,7 +51,7 @@ const state = {
   sel: null, selToken: 0, dayToken: 0, soums: null, soumQuery: "", sat: {}, showRisk: true,
   borders: { country: true, aimag: false, soum: false, water: false }, borderLayers: {}, borderData: {},
   dateFolded: store.get("hw.datefold") === "1",
-  imgNote: null, bootFallback: null, satToken: 0, // what the imagery itself needs to say about its date
+  imgNote: null, baseFail: null, bootFallback: null, satToken: 0, // what the imagery itself needs to say about its date
 };
 
 const t = (k) => U[state.lang][k] ?? U.mn[k] ?? k;
@@ -61,7 +61,10 @@ const classOf = (v) => classesNow().find((c) => v < c.max) ?? null;
 const classLabel = (key) => t("class_" + key);
 const dms = (v, pos, neg) => { const a = Math.abs(v), d = Math.floor(a), m = Math.floor((a - d) * 60); return `${d}° ${String(m).padStart(2, "0")}′ ${v >= 0 ? pos : neg}`; };
 
-function notice(text) { const n = $("notice"); n.hidden = !text; n.textContent = text ?? ""; }
+function notice(text, action) {
+  const n = $("notice"); n.hidden = !text; n.textContent = text ?? "";
+  if (text && action) n.append(" ", el("button", { type: "button", class: "linkish", text: action.label, onclick: action.run }));
+}
 
 /* ---------------------------------------------------------------- menus */
 function renderStatic() {
@@ -229,6 +232,7 @@ const ICON = {
   menu: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   settings: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="15" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
   back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m0 0 6-6m-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  layers: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 21 9l-9 5.5L3 9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M3 14l9 5.5 9-5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   reload: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.2h-4.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   fold: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
@@ -276,7 +280,7 @@ function showSide() {
 function setMenu(open) {
   state.menuOpen = open;
   $("menu").hidden = !open;
-  if (open) $("dl-menu").hidden = true;
+  if (open) { $("dl-menu").hidden = true; closeBaseMenu(false); }
   renderRail();
 }
 
@@ -286,8 +290,52 @@ const gate = (key, next) => requireAuth($("gate"), key, next, { t });
 /** The download menu: the notice comes only when it opens, closing it asks nothing. */
 function toggleDownloads() {
   if (state.menuOpen) setMenu(false);
+  closeBaseMenu();
   if ($("dl-menu").hidden) gate("download", () => state.downloads.toggle());
   else state.downloads.toggle();
+}
+
+/** The map type picker: four cards, opened from the rail; it closes the right menu and the download menu, and they close it.
+ * Thumbnails are built only while it is open (one z5 tile each). */
+function closeBaseMenu(rail = true) {
+  const m = $("bm-menu");
+  if (m.hidden) return;
+  m.hidden = true;
+  m.replaceChildren();
+  if (rail) renderRail();
+}
+function toggleBaseMenu() {
+  const m = $("bm-menu");
+  if (!m.hidden) return closeBaseMenu();
+  if (state.menuOpen) setMenu(false);
+  $("dl-menu").hidden = true;
+  m.hidden = false;
+  renderBaseMenu();
+  renderRail();
+}
+function renderBaseMenu() {
+  const m = $("bm-menu");
+  if (m.hidden) return;
+  const on = GIBS.layers.find((l) => l.kind === "base" && !l.static && state.sat[l.key]?.on)?.key ?? "truecolor_terra";
+  const card = (key) => {
+    const def = GIBS.layers.find((l) => l.key === key);
+    const src = thumbUrl(def.static ? def : (versionAt(def, state.date) ?? def), state.date);
+    const b = el("button", { class: "bm-card", type: "button", "data-key": key, "aria-pressed": String(Boolean(state.sat[key]?.on)),
+      onclick: async () => { await pickBase(key); renderSat(); renderBaseMenu(); } },
+      el("img", { loading: "lazy", alt: "", width: 64, height: 64, src }), el("span", { text: layerName("layer_" + key) }));
+    return b;
+  };
+  const had = m.contains(document.activeElement) ? document.activeElement.dataset?.key : null; // the re-render must not drop the focus
+  m.replaceChildren(el("p", { class: "cap sub", text: t("rail_basemap") }), el("div", { class: "bm-grid" }, ...[on, "topo", "osm", "s2cloudless"].map(card)), el("p", { class: "bm-credit", text: t("bm_credit") }));
+  if (had) (m.querySelector(`[data-key="${had}"]`) ?? m.querySelector(".bm-card"))?.focus();
+}
+/** Escape: close the picker, and hand the focus back to its rail button when it was inside. */
+function escapeBaseMenu() {
+  const m = $("bm-menu");
+  if (m.hidden) return;
+  const inside = m.contains(document.activeElement);
+  closeBaseMenu();
+  if (inside) [...$("rail").children].find((b) => b.getAttribute("aria-label") === t("rail_basemap"))?.focus();
 }
 
 /** On a narrow screen the settings cover the map, so they fold away while an area is drawn. */
@@ -309,6 +357,7 @@ function renderRail() {
     results && !state.sideOpen && button(ICON.settings, t("rail_settings"), () => setSide(true)),
     results && button(draw ? ICON.draw : ICON.move, t(draw ? "rail_draw" : "rail_move"), toggleDraw, draw ? "on" : ""),
     results && button("i", t("rail_method"), () => showMethods(state.hazard)),
+    button(ICON.layers, t("rail_basemap"), toggleBaseMenu, $("bm-menu").hidden ? "" : "on"),
     button(ICON.download, t("rail_download"), toggleDownloads),
     button(ICON.home, t("rail_home"), fitMongolia),
     // the installed app's window has no reload button of the browser: the page fetches every file fresh (sw.js, network first)
@@ -379,7 +428,7 @@ function renderSources() {
 }
 
 function renderAllText() {
-  renderStatic(); renderMenus(); renderLegend(); renderRail(); renderSat(); renderSoumList(); renderBorders(); renderDateFold();
+  renderStatic(); renderMenus(); renderLegend(); renderRail(); renderSat(); renderBaseMenu(); renderSoumList(); renderBorders(); renderDateFold();
   state.dateBar?.relabel();
   state.tools?.relabel();
   renderSelection();
@@ -390,35 +439,57 @@ const showMethods = (h) => openMethods($("dlg"), h, { lang: state.lang, t, manif
 
 /* ------------------------------------------------------------ satellite */
 function initSatState() {
-  for (const l of GIBS.layers) state.sat[l.key] = { on: l.key === "truecolor_terra", layer: null, date: null };
+  const first = initialBase(store.get("hw.base"));
+  for (const l of GIBS.layers) state.sat[l.key] = { on: l.kind === "base" ? l.key === first : false, layer: null, date: null };
 }
+
+const currentBase = () => GIBS.layers.find((l) => l.kind === "base" && state.sat[l.key]?.on);
+/** Deepest zoom of the map: the crop section goes to 18; elsewhere a dateless map to its own limit (topo 17, OSM 18,
+ * Sentinel-2 17) and the daily images to 12, where finer zoom shows nothing new. */
+const zoomLimit = () => { const b = currentBase(); return state.crop ? MAP_MAX_ZOOM.crop : b?.static ? b.maxZoom : MAP_MAX_ZOOM.hazard; };
 
 function applySat(key) {
   const def = versionAt(GIBS.layers.find((l) => l.key === key), state.date), st = state.sat[key];
   if (!st.on || !def) { st.layer?.remove(); return; }
-  if (!st.layer || st.date !== state.date) {
+  if (!st.layer || (!def.static && st.date !== state.date)) {
     st.layer?.remove();
     st.layer = makeLayer(window.L, def, state.date);
     st.date = state.date;
+    if (def.static) watchTiles(key, st.layer);
   }
   if (!state.map.hasLayer(st.layer)) st.layer.addTo(state.map);
 }
 
+/** A map server that is down answers every tile with an error: after enough of them, say so and offer MODIS. */
+function watchTiles(key, layer) {
+  const n = { loaded: 0, failed: 0 };
+  layer.on("add", () => { n.loaded = 0; n.failed = 0; }); // coming back to this map: judge the server as it is now
+  const check = () => { if (tilesFailing(n) && state.sat[key].on && state.baseFail !== key) { state.baseFail = key; updateNotice(); } };
+  layer.on("tileload", () => { n.loaded++; });
+  layer.on("tileerror", () => { n.failed++; check(); });
+}
+
 function setBase(key) {
+  if (state.baseFail !== key) state.baseFail = null;
   for (const l of GIBS.layers.filter((x) => x.kind === "base")) {
     const st = state.sat[l.key], want = l.key === key;
     if (want !== st.on) { st.on = want; if (!want) st.layer?.remove(); }
   }
   applySat(key);
+  state.map.setMaxZoom(zoomLimit()); // zooms back out when the new base stops sooner
+  updateNotice();
 }
 
 /** A satellite that has not passed yet today answers with black, so the choice opens on its newest full day; a product
  * published days later (MAIAC, 8-day) opens on its latest day. One date for the whole screen, so the picker moves too. */
 async function pickBase(key) {
   setBase(key);
+  store.set("hw.base", key);
   state.downloads?.refresh();
-  if (state.hazard) return;
+  checkSat(); // the image notes belong to the daily layers: they go off over a static map and come back with MODIS
   const def = GIBS.layers.find((l) => l.key === key);
+  if (def.static) return;
+  if (state.hazard) return;
   let d = state.date;
   if (def.steady) { if ((await hasDay(def, d)) === false) d = (await lastDay(def, d)) ?? d; }
   else if (d === utcDate(0)) d = await newestImageDate(def);
@@ -428,10 +499,13 @@ async function pickBase(key) {
 function renderSat() {
   const mk = (l) => {
     const st = state.sat[l.key], base = l.kind === "base", now = versionAt(l, state.date);
+    const small = l.static ? (l.res === "—" ? l.sensor : `${l.sensor} · ${l.res}`) : null;
     const input = el("input", { type: base ? "radio" : "checkbox", name: base ? "base" : null, checked: st.on, disabled: !now, onchange: (e) => { if (base) pickBase(l.key); else { st.on = e.target.checked; applySat(l.key); } } });
-    return el("label", { class: "check" + (now ? "" : " off") }, input, el("span", {}, layerName("layer_" + l.key), el("small", { text: now ? `${now.sensor} · ${now.res}` : t("sat_from").replace("{d}", firstDate(l)) }), el("span", { class: "sat-st", id: "sat-st-" + l.key })));
+    return el("label", { class: "check" + (now ? "" : " off") }, input, el("span", {}, layerName("layer_" + l.key), el("small", { text: small ?? (now ? `${now.sensor} · ${now.res}` : t("sat_from").replace("{d}", firstDate(l))) }), l.static ? "" : el("span", { class: "sat-st", id: "sat-st-" + l.key })));
   };
-  $("sat-base").replaceChildren(...GIBS.layers.filter((l) => l.kind === "base").map(mk), el("p", { class: "sat-hint", text: t("sat_seams") }));
+  const bases = GIBS.layers.filter((l) => l.kind === "base");
+  $("sat-base").replaceChildren(el("p", { class: "cap sub", text: t("sat_group_maps") }), ...bases.filter((l) => l.static).map(mk),
+    el("p", { class: "cap sub", text: t("sat_group_daily") }), ...bases.filter((l) => !l.static).map(mk), el("p", { class: "sat-hint", text: t("sat_seams") }));
   $("sat-overlay").replaceChildren(...GIBS.layers.filter((l) => l.kind === "overlay").map(mk));
   checkSat();
 }
@@ -463,8 +537,8 @@ async function runSatCheck() {
   }));
   if (token !== state.satToken) return;
   const base = GIBS.layers.find((l) => l.kind === "base" && state.sat[l.key].on);
-  let note = notes[0] ?? (state.bootFallback === date ? t("img_fallback").replace("{d}", date) : null);
-  if (!note && base && !base.steady && date === utcDate(0) && (await newestImageDate(base)) !== date) note = t("img_partial");
+  let note = base?.static ? null : notes[0] ?? (state.bootFallback === date ? t("img_fallback").replace("{d}", date) : null);
+  if (!note && base && !base.static && !base.steady && date === utcDate(0) && (await newestImageDate(base)) !== date) note = t("img_partial");
   if (token !== state.satToken) return;
   state.imgNote = note;
   updateNotice();
@@ -500,7 +574,9 @@ function paint() {
 }
 
 function updateNotice() {
-  notice(hazardNote() ?? state.imgNote);
+  const hn = hazardNote();
+  if (hn || !state.baseFail) { notice(hn ?? state.imgNote); return; }
+  notice(t("bm_fail").replace("{s}", layerName("layer_" + state.baseFail)), { label: t("bm_back"), run: () => { pickBase("truecolor_terra"); renderSat(); renderBaseMenu(); } });
 }
 function hazardNote() {
   if (!state.hazard) return null;
@@ -517,6 +593,7 @@ async function setDate(d) {
   state.dustBox?.refresh(); // its day is the day picker's
   syncSat();
   renderDateFold();
+  renderBaseMenu();
   state.downloads?.refresh();
   if (state.crop) await state.cropPanel.setDay(d); // the field's image follows the picker too
   if (!state.manifest || !state.hazard) return;
@@ -587,7 +664,7 @@ function leaveCrop() {
   state.crop = false;
   document.body.classList.remove("crop");
   state.detailBase?.remove();
-  state.map.setMaxZoom(MAP_MAX_ZOOM.hazard); // zooms back out if the field was closer than that
+  state.map.setMaxZoom(zoomLimit()); // zooms back out if the field was closer than that
   $("crop-app").hidden = true;
   state.cropHelper.hide();
   state.cropPanel.close();
@@ -791,9 +868,11 @@ function fitMongolia() {
 }
 
 function initMap() {
-  state.map = window.L.map("map", { minZoom: 4, maxZoom: MAP_MAX_ZOOM.hazard, maxBounds: MAP_MAX_BOUNDS, zoomSnap: 0.25, zoomControl: false });
+  state.map = window.L.map("map", { minZoom: 4, maxZoom: zoomLimit(), maxBounds: MAP_MAX_BOUNDS, zoomSnap: 0.25, zoomControl: false });
   fitMongolia();
   state.map.attributionControl.setPrefix(t("copyright")); // the author, always visible at the bottom right of the map
+  // The credits of the base map must stay readable: on a phone the day picker is lifted by their height (--attr-h, app.css).
+  new ResizeObserver(([e]) => document.documentElement.style.setProperty("--attr-h", Math.ceil(e.target.getBoundingClientRect().height) + "px")).observe(state.map.attributionControl.getContainer());
   state.map.on("mousemove", (e) => {
     const p = state.risk?.sample(e.latlng.lat, e.latlng.lng);
     const pos = `${dms(e.latlng.lat, "N", "S")}  ${dms(e.latlng.lng, "E", "W")}`;
@@ -824,7 +903,7 @@ function wire() {
   $("veg-box").addEventListener("toggle", (e) => state.vegBox?.show(e.target.open));
   $("side-close").addEventListener("click", () => setSide(false));
   $("soon").addEventListener("click", hideSoon);
-  window.addEventListener("keydown", (e) => { if (e.key === "Escape") hideSoon(); });
+  window.addEventListener("keydown", (e) => { if (e.key === "Escape") { hideSoon(); escapeBaseMenu(); } });
 }
 
 /** What the results need. The opening image does not wait for any of it. */
