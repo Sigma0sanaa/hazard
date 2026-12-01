@@ -1,7 +1,9 @@
 /* NASA GIBS (Global Imagery Browse Services) helpers for Leaflet, EPSG:3857 "best" endpoint.
  * WMTS REST pattern: {base}/{layer}/default/{date}/{TileMatrixSet}/{z}/{row}/{col}.{ext}
  * Layer ids and matrix sets in config.js come from GIBS's GetCapabilities. Sparse layers (flood, water, HLS
- * swaths) answer 404 for tiles without data; Leaflet simply leaves those tiles empty. */
+ * swaths) answer 404 for tiles without data; Leaflet simply leaves those tiles empty.
+ * Entries marked `static` in config.js (OpenTopoMap, OpenStreetMap, EOX Sentinel-2 cloudless) are dateless third-party maps:
+ * their address is fixed and no day is ever checked. */
 import { GIBS, MONGOLIA_BBOX } from "./config.js";
 
 /** UTC date "YYYY-MM-DD", `offsetDays` from today (negative = past). */
@@ -23,7 +25,11 @@ export function versionAt(def, date) {
 
 export const firstDate = (def) => def.versions?.at(-1).from ?? def.from ?? null;
 
+/** Deepest zoom the server has tiles for; the map enlarges them beyond it. */
+export const nativeZoom = (def) => def.nativeZoom ?? maxNativeZoom(def.tms);
+
 export function tileTemplate(layer, date) {
+  if (layer.static) return layer.url;
   const l = versionAt(layer, date) ?? layer;
   return `${GIBS.base}/${l.id}/default/${date}/${l.tms}/{z}/{y}/{x}.${l.ext}`;
 }
@@ -85,6 +91,7 @@ const published = new Map();
 /** Whether GIBS has published a layer for a day: one tile over central Mongolia answers 200 when it has, 400 or 404 when it
  * has not (yet). Fire layers (WMS) and sparse 30 m layers are not tested. null = the check itself failed. */
 export function hasDay(def, date) {
+  if (def.static) return Promise.resolve(true);
   const l = versionAt(def, date);
   if (!l) return Promise.resolve(false);
   if (def.type === "wms" || def.sparse) return Promise.resolve(true);
@@ -114,6 +121,20 @@ export function makeLayer(L, def, date) {
   if (def.type === "wms") {
     return L.tileLayer.wms(GIBS.wms, { ...common, layers: def.id, format: "image/png", transparent: true, version: "1.1.1", styles: "", TIME: date });
   }
+  if (def.static) {
+    return L.tileLayer(def.url, { opacity: 1, zIndex: 1, crossOrigin: "anonymous", maxNativeZoom: def.nativeZoom, maxZoom: def.maxZoom, attribution: def.attribution });
+  }
   // Asked for with CORS, like the tiles the pixel check and the downloads read, so that the browser cache serves them all.
   return L.tileLayer(tileTemplate(def, date), { ...common, crossOrigin: "anonymous", maxNativeZoom: maxNativeZoom(def.tms) });
 }
+
+/** The zoom 5 tile over Ulaanbaatar, used for the thumbnails in the base map picker. */
+export const THUMB = { z: 5, x: 25, y: 11 };
+
+export const thumbUrl = (def, date) => tileTemplate(def, date).replace("{z}", THUMB.z).replace("{y}", THUMB.y).replace("{x}", THUMB.x);
+
+/** The remembered base map if it still names a base layer, else MODIS Terra. */
+export const initialBase = (stored, layers = GIBS.layers) => (layers.some((l) => l.key === stored && l.kind === "base") ? stored : "truecolor_terra");
+
+/** A tile server that is down or blocking: at least 8 tiles failed and no more tiles loaded than failed. */
+export const tilesFailing = ({ loaded, failed }) => failed >= 8 && failed >= loaded;
