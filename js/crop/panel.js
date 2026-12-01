@@ -655,7 +655,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
         : el("dl", { class: "crop-dl" }, el("dt", { text: `${st.latest.date} − ${c.prev}` }), el("dd", {}, el("b", { text: c.stats ? `${c.stats.mean >= 0 ? "+" : ""}${fmt(c.stats.mean)}` : "—" }))),
       el("p", { class: "note small", text: t.change_note })];
     } else if (st.tab === "wet") body = [wetBlock()];
-    else body = [el("p", { class: "note small", text: t.note3d })];
+    else body = [];
     return [
       el("button", { type: "button", class: "linkish", text: t.back, onclick: () => { st.id = null; st.view = "list"; st.token++; overlay.clearLayers(); drawOutlines(); render(); refreshWatched(); } }),
       el("h3", { text: f.name }),
