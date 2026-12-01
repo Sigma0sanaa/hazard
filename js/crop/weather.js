@@ -59,20 +59,21 @@ export async function fieldWeather(field, now = Date.now(), fetchFn = fetch) {
 
 /** `async (date) => boolean` for the radar: each of the two requests (recent days, archive year) is made once, when
  * first needed. If the weather service fails, November to March count as frozen, so winter looks never set the dry
- * end of the radar range. */
-export function makeFrozenOn(field, now = Date.now(), fetchFn = fetch) {
+ * end of the radar range. `now` is the day the radar looks back from (a day picked in the past, too); `today` is the
+ * real day, which decides what the recent-days request still covers. */
+export function makeFrozenOn(field, now = Date.now(), fetchFn = fetch, today = now) {
   const p = centre(field), cache = {};
   const get = (kind) => (cache[kind] ??= (async () => {
     const q = kind === "recent"
       ? new URLSearchParams({ ...pt(p), past_days: "92", forecast_days: "1", hourly: HOURLY, timezone: TZ })
-      : new URLSearchParams({ ...pt(p), start_date: iso(now - 375 * DAY), end_date: iso(now - 6 * DAY), hourly: HOURLY, timezone: TZ });
+      : new URLSearchParams({ ...pt(p), start_date: iso(now - 375 * DAY), end_date: iso(Math.min(now, today - 6 * DAY)), hourly: HOURLY, timezone: TZ });
     try {
       const r = await fetchFn(`${kind === "recent" ? API.forecast : API.archive}?${q}`);
       return r.ok ? await r.json() : null;
     } catch { return null; }
   })());
   return async (date) => {
-    const j = await get((now - Date.parse(date + "T00:00:00Z")) / DAY <= RECENT_DAYS ? "recent" : "archive");
+    const j = await get((today - Date.parse(date + "T00:00:00Z")) / DAY <= RECENT_DAYS ? "recent" : "archive");
     const f = j ? frozenFrom(j, date) : null;
     return f ?? COLD_MONTHS.has(Number(date.slice(5, 7)));
   };

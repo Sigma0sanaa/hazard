@@ -242,7 +242,9 @@ button { cursor: pointer; }
 .dlg a { color: #8fbdf2; }
 .dlg-x { position: absolute; right: 14px; top: 12px; width: 30px; height: 30px; background: none; border: 1px solid var(--line); border-radius: 50%; }
 .dlg-x:hover { background: rgba(255, 255, 255, .12); }
-.dlg.gate { width: min(420px, calc(100vw - 32px)); }
+/* The sign-in notice sits on the same light grey veil as the loading screen, not on a black one, and is itself glass. */
+.dlg.gate { width: min(420px, calc(100vw - 32px)); background: var(--glass-strong); -webkit-backdrop-filter: blur(16px) saturate(150%); backdrop-filter: blur(16px) saturate(150%); box-shadow: 0 8px 28px rgba(0, 0, 0, .35); }
+.dlg.gate::backdrop { background: rgba(12, 14, 16, .14); -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); }
 .gate-act { display: flex; justify-content: flex-end; margin-top: 14px; }
 .gate-ok { padding: 7px 18px; font-size: 14px; }
 .dlg-warn { color: var(--warn); font-size: 12.5px; margin: 4px 0; }

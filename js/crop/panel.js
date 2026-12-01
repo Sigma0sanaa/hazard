@@ -31,11 +31,16 @@ export const seasonYear = (day) => (Number(day.slice(5, 7)) >= 4 ? Number(day.sl
 export function createCropPanel({ map, root, getLang, store = createStore(), busy = () => {}, onClose = () => {}, open3d = null }) {
   const L = window.L;
   const T = () => CT[getLang()] ?? CT.mn;
-  const st = { fields: [], view: "list", id: null, tab: "index", indexId: null, layer: "index", extra: null, points: null, nPoints: 12, scale: "absolute", msg: "", soil: undefined, token: 0, shown: false };
+  const st = { fields: [], view: "list", id: null, tab: "index", indexId: null, layer: "index", extra: null, points: null, nPoints: 12, scale: "absolute", msg: "", soil: undefined, token: 0, dayToken: 0, shown: false,
+    day: iso(Date.now()), season: null, dayDirty: false };
+  // The day of the date bar: the field shows its season's newest clear image up to that day, and the radar looks back from it.
+  const today = () => iso(Date.now());
+  const dayEnd = () => Math.min(Date.now(), Date.parse(st.day + "T23:59:59Z"));
+  const yearNow = () => seasonYear(st.day);
   const outlines = L.layerGroup(), overlay = L.layerGroup();
   const draw = initPolyDraw(map, { onDone: (ring) => { st.ring = ring; st.view = "form"; render(); }, onCancel: () => { st.view = "list"; render(); } });
   const current = () => st.fields.find((f) => f.id === st.id) ?? null;
-  const guard = createGuard(() => [st.id, st.tab, st.layer === "index" ? st.indexId : "x:" + st.layer]);
+  const guard = createGuard(() => [st.id, st.tab, st.layer === "index" ? st.indexId : "x:" + st.layer, st.day, yearNow()]);
   const summaries = new Map(); // field id -> { ix, mean, date, delta } of the last view, for the list
   const say = (m) => { st.msg = m; render(); };
 
@@ -48,7 +53,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   /** What the list says about a field: the index mean of its latest clear image, the change, the date. */
   async function saveSummary() {
     const f = current(), r = st.raster;
-    if (!f || !r || !st.latest) return;
+    if (!f || !r || !st.latest || st.day !== today()) return; // the list tells the newest image, not one of a day picked in the past
     const s = fieldStats(r.values, r.mask);
     if (!s) return;
     const prev = (st.series ?? []).filter((q) => q.date < st.latest.date).pop();
@@ -86,6 +91,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
       el("div", { class: "crop-row" },
         el("label", { class: "btn file" }, t.import, el("input", { type: "file", accept: ".geojson,.json,.kml", hidden: true, onchange: (e) => importFile(e.target.files[0]) })),
         el("button", { type: "button", class: "btn", text: t.export, disabled: !st.fields.length, onclick: exportFile })),
+      el("p", { class: "note small", text: t.day_hint }),
       el("p", { class: "note small", text: t.only_here }),
     ];
   }
@@ -109,6 +115,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     const t = T();
     return [
       el("p", { class: "note", text: t.draw_help }),
+      el("p", { class: "note small", text: t.day_hint }),
       el("div", { class: "crop-row" },
         el("button", { type: "button", class: "btn", text: t.finish, onclick: () => draw.finish() }),
         el("button", { type: "button", class: "btn", text: t.cancel, onclick: () => { draw.stop(); overlay.clearLayers(); st.view = "list"; render(); } })),
@@ -170,29 +177,56 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     draw.stop();
     st.id = id; st.view = "field"; st.tab = "index"; st.msg = ""; st.layer = "index"; st.extra = null; st.points = null;
     const f = current();
-    const day = iso(Date.now());
-    st.indexId = defaultIndex({ sown: f.sown, day });
-    st.passes = null; st.latest = null; st.raster = null; st.series = null; st.past = null; st.weather = null; st.soilInfo = undefined; st.wet = null; st.change = null;
+    st.indexId = defaultIndex({ sown: f.sown, day: st.day });
+    st.season = null; st.passes = null; st.latest = null; st.raster = null; st.series = null; st.past = null; st.weather = null; st.soilInfo = undefined; st.wet = null; st.change = null; st.dayDirty = false;
     drawOutlines();
     const b = fieldBox(f);
     map.fitBounds([[b.s, b.w], [b.n, b.e]], { padding: [40, 40] });
     render();
-    const token = ++st.token, year = seasonYear(day);
+    const token = ++st.token;
     const same = (fn) => async (...a) => { if (token === st.token) return fn(...a); };
     // weather and soil need no image; the season curve loads behind the first picture, without covering the screen
     fieldWeather(f).then(same((w) => { st.weather = w.summary; render(); })).catch(() => {});
     soilFor(f).then(same((s) => { st.soilInfo = s; render(); })).catch(() => {});
-    busy(true);
+    await loadDay();
+  }
+
+  /** The passes of the picked day's season up to that day and the newest clear one among them; whatever is on screen is
+   * then asked again for it. The season is searched once per field and season: stepping through the days only filters. */
+  async function loadDay() {
+    const f = current();
+    if (!f) return;
+    const token = st.token, dk = ++st.dayToken, day = st.day, year = seasonYear(day), key = `${f.id}:${year}`;
+    const live = () => token === st.token && dk === st.dayToken;
+    const newSeason = st.season?.key !== key;
+    let covered = false; // the screen is covered only while something is fetched, not on every step of play
+    const cover = () => { if (!covered) { covered = true; busy(true); } };
     try {
-      st.passes = await seasonPasses(f, year, Date.now(), store);
-      if (token !== st.token) return;
+      if (newSeason) {
+        st.passes = null; st.latest = null; st.raster = null; st.series = null; st.past = null; st.change = null;
+        render();
+        cover();
+        const all = await seasonPasses(f, year, Date.now(), store);
+        if (!live()) return;
+        st.season = { key, all };
+      }
+      const before = st.latest?.date ?? null;
+      st.passes = st.season.all.filter((p) => p.date <= day);
       st.latest = latestClear(st.passes);
+      const newPass = newSeason || (st.latest?.date ?? null) !== before;
+      if (newPass) { st.raster = null; st.change = null; }
       render();
-      if (st.tab === "change") showChange(); // the tab was tapped before the passes were known
-      await showIndex();
-    } catch (e) { if (token === st.token) say(T().failed + e.message); }
-    finally { busy(false); }
-    seasonSeries(f, st.indexId, year, store).then(same((s) => { st.series = s; render(); saveSummary(); })).catch((e) => { if (token === st.token) say(T().failed + e.message); });
+      if (st.tab === "wet") setTab("wet"); // the radar looks back from the day itself
+      if (st.tab === "change" && newPass) showChange();
+      if (st.tab === "index" && st.layer !== "index" && ((st.layer === "sat" && newPass) || (newSeason && (st.layer === "soilb" || st.layer === "prod")))) setLayer(st.layer);
+      if (newPass && st.latest) { cover(); await showIndex(); }
+      else if (newPass && st.tab === "index" && st.layer === "index") overlay.clearLayers(); // no clear image up to that day: the older picture must not stay on the field
+    } catch (e) { if (live()) say(T().failed + e.message); }
+    finally { if (covered) busy(false); }
+    if (newSeason && live()) {
+      const ok = guard.ticket("series", ["id", "ix", "yr"]);
+      seasonSeries(f, st.indexId, year, store).then((s) => { if (ok()) { st.series = s; render(); saveSummary(); } }).catch((e) => { if (ok()) say(T().failed + e.message); });
+    }
   }
 
   async function soilFor(f) {
@@ -201,10 +235,10 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   }
 
   async function showIndex() {
-    const f = current(), ok = guard.ticket("raster", ["id", "ix"]);
-    if (!st.latest) { render(); return; }
-    const r = await indexRaster(f, st.latest, st.indexId);
-    if (!ok()) return;
+    const f = current(), ok = guard.ticket("raster", ["id", "ix"]), pass = st.latest;
+    if (!pass) { render(); return; }
+    const r = await indexRaster(f, pass, st.indexId);
+    if (!ok() || st.latest !== pass) return; // another day was picked meanwhile
     st.raster = r;
     if (st.tab === "index" && st.layer === "index") repaintIndex();
     render();
@@ -225,11 +259,11 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
 
   async function setIndex(id) {
     st.indexId = id; st.layer = "index"; st.extra = null; st.points = null; st.series = null; st.past = null; st.raster = null; st.change = null; render();
-    const f = current(), ok = guard.ticket("series", ["id", "ix"]);
+    const f = current(), ok = guard.ticket("series", ["id", "ix", "yr"]);
     if (st.tab === "change") showChange();
     busy(true);
     try { await showIndex(); } catch (e) { say(T().failed + e.message); } finally { busy(false); }
-    seasonSeries(f, id, seasonYear(iso(Date.now())), store).then((s) => { if (ok()) { st.series = s; render(); saveSummary(); } }).catch((e) => { if (ok()) say(T().failed + e.message); });
+    seasonSeries(f, id, yearNow(), store).then((s) => { if (ok()) { st.series = s; render(); saveSummary(); } }).catch((e) => { if (ok()) say(T().failed + e.message); });
   }
 
   async function setTab(tab) {
@@ -238,11 +272,11 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     if (tab === "index") { if (st.layer === "index") repaintIndex(); else paintExtra(); return; }
     if (tab === "change") return showChange();
     if (tab === "wet") {
-      const ok = guard.ticket("wet", ["id", "tab"]);
+      const ok = guard.ticket("wet", ["id", "tab", "day"]);
       st.wet = null; overlay.clearLayers(); render();
       busy(true);
       try {
-        const w = await wetnessFor(f, Date.now(), makeFrozenOn(f));
+        const w = await wetnessFor(f, dayEnd(), makeFrozenOn(f, dayEnd(), fetch, Date.now()));
         if (!ok()) return;
         st.wet = w;
         if (w.values) paintRaster(w.values, w.grid, w.mask, PALETTES.water, { lo: 0, hi: 100 });
@@ -261,7 +295,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     busy(true);
     try {
       const [a, b] = await Promise.all([indexRaster(f, clear[0], st.indexId), indexRaster(f, clear[1], st.indexId)]);
-      if (!ok()) return;
+      if (!ok() || st.latest?.date !== clear[0].date) return; // another day was picked meanwhile
       const d = a.values.map((v, i) => v - b.values[i]);
       const s = fieldStats(d, a.mask), half = s ? Math.max(Math.abs(s.p10), Math.abs(s.p90), 0.02) : 0.1;
       st.change = { prev: clear[1].date, stats: s };
@@ -271,7 +305,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   }
 
   async function loadPast() {
-    const f = current(), year = seasonYear(iso(Date.now())), ok = guard.ticket("past", ["id", "ix"]), past = [];
+    const f = current(), year = yearNow(), ok = guard.ticket("past", ["id", "ix", "yr"]), past = [];
     st.past = past;
     try {
       for (let y = year - 1; y >= FIRST_YEAR; y--) {
@@ -294,14 +328,14 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
       st.series ? null : el("p", { class: "note small", text: t.loading }),
       svg("svg", { class: "chart crop-chart", viewBox: `0 0 ${W} ${H}` }, ...months,
         ...(st.past ?? []).map((p) => line(p.series, "past")), line(st.series ?? [], "now"),
-        ...(st.series ?? []).map((r) => svg("circle", { cx: x(r.date), cy: y(r.mean), r: 2 }))),
+        ...(st.series ?? []).map((r) => svg("circle", { class: r.date === st.latest?.date ? "sel" : null, cx: x(r.date), cy: y(r.mean), r: r.date === st.latest?.date ? 3.5 : 2 }))),
       st.past ? el("p", { class: "note small", text: t.past_note }) : el("button", { type: "button", class: "linkish", text: t.past, onclick: loadPast }),
     ];
   }
 
   function statsBlock() {
     const t = T(), r = st.raster;
-    if (!r) return el("p", { class: "note", text: st.latest ? t.loading : t.no_clear });
+    if (!r) return el("p", { class: "note", text: st.latest ? t.loading : st.passes && st.day !== today() ? fill(t.no_clear_upto, { d: st.day }) : t.no_clear });
     const s = fieldStats(r.values, r.mask);
     const clear = (st.passes ?? []).filter((p) => p.share !== null && p.share >= CLEAR_MIN && p.date < st.latest.date).pop();
     const prevMean = clear && st.series ? st.series.find((q) => q.date === clear.date)?.mean : null;
@@ -376,22 +410,22 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     st.layer = name; st.extra = name === "prod" ? null : { loading: true }; st.points = null;
     overlay.clearLayers(); render();
     if (name === "prod") return; // computed on request: it reads every season since 2017
-    const f = current(), ok = guard.ticket("extra", ["id", "tab", "ix"]);
+    const f = current(), ok = guard.ticket("extra", name === "elev" ? ["id", "tab", "ix"] : ["id", "tab", "ix", "yr"]), pass = st.latest;
     busy(true);
     try {
-      const x = name === "sat" ? (st.latest ? await satelliteImage(f, st.latest) : { none: true })
+      const x = name === "sat" ? (pass ? await satelliteImage(f, pass) : { none: true })
         : name === "elev" ? await elevation(f)
-        : (await soilBrightness(f, store, seasonYear(iso(Date.now())))) ?? { none: true };
-      if (!ok()) return;
+        : (await soilBrightness(f, store, yearNow())) ?? { none: true };
+      if (!ok() || (name === "sat" && st.latest !== pass)) return;
       st.extra = x; paintExtra(); render();
     } catch (e) { if (ok()) say(T().failed + e.message); } finally { busy(false); }
   }
 
   async function runProductivity() {
-    const f = current(), ok = guard.ticket("extra", ["id", "tab", "ix"]), t = T();
+    const f = current(), ok = guard.ticket("extra", ["id", "tab", "ix", "yr"]), t = T();
     st.extra = { loading: true, step: "" }; render();
     try {
-      const x = await productivity(f, store, seasonYear(iso(Date.now())), (y) => { if (ok()) { st.extra = { loading: true, step: fill(t.prod_step, { y }) }; render(); } });
+      const x = await productivity(f, store, yearNow(), (y) => { if (ok()) { st.extra = { loading: true, step: fill(t.prod_step, { y }) }; render(); } });
       if (!ok()) return;
       st.extra = x ?? { none: true }; paintExtra(); render();
     } catch (e) { if (ok()) { st.extra = null; say(T().failed + e.message); } }
@@ -448,7 +482,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   function fieldView() {
     const t = T(), f = current();
     if (!f) { st.view = "list"; return listView(); }
-    const yr = seasonYear(iso(Date.now())), fallow = f.fallowYears.includes(yr);
+    const yr = yearNow(), fallow = f.fallowYears.includes(yr), past = st.day !== today();
     const cur = st.layer === "index" ? st.indexId : "x:" + st.layer;
     const opt = (id) => el("option", { value: id, text: `${id.toUpperCase()} · ${indexById(id).name[getLang()] ?? indexById(id).name.mn}`, selected: cur === id });
     const xopt = (k) => el("option", { value: "x:" + k, text: t[k], selected: cur === "x:" + k });
@@ -464,8 +498,8 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     const tabs = el("div", { class: "crop-tabs" }, ...[["index", t.tab_index], ["change", t.tab_change], ["wet", t.tab_wet], ["3d", t.tab_3d]].map(([k, label]) =>
       el("button", { type: "button", class: "pick" + (st.tab === k ? " on" : ""), "aria-pressed": String(st.tab === k), text: label, disabled: k === "3d" && !open3d, onclick: () => setTab(k) })));
     const latest = st.latest
-      ? `${t.latest}: ${st.latest.date} · ${(() => { const d = Math.round((Date.now() - Date.parse(st.latest.date)) / DAY); return d < 1 ? t.today : fill(t.ago, { d }); })()} · ${fill(t.cloud, { p: Math.round((1 - st.latest.share) * 100) })}`
-      : st.passes ? t.no_clear : t.loading;
+      ? `${past ? fill(t.latest_upto, { d: st.day }) : t.latest}: ${st.latest.date} · ${(() => { const d = Math.round((Date.now() - Date.parse(st.latest.date)) / DAY); return d < 1 ? t.today : fill(t.ago, { d }); })()} · ${fill(t.cloud, { p: Math.round((1 - st.latest.share) * 100) })}`
+      : st.passes ? (past ? fill(t.no_clear_upto, { d: st.day }) : t.no_clear) : t.loading;
     let body;
     if (st.tab === "index" && st.layer !== "index") body = [sel, ...extraBlock()];
     else if (st.tab === "index") {
@@ -493,6 +527,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
 
   function render() {
     if (!st.shown) return;
+    if (st.view === "field" && st.dayDirty) { st.dayDirty = false; loadDay(); return; } // a day picked while the form was open
     const v = st.view === "draw" ? drawView() : st.view === "form" || st.view === "edit" ? formView() : st.view === "field" ? fieldView() : listView();
     root.replaceChildren(...[st.msg ? el("p", { class: "note crop-msg", text: st.msg }) : null, ...v.flat()].filter(Boolean));
   }
@@ -510,5 +545,13 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     },
     close() { st.shown = false; st.token++; draw.stop(); outlines.remove(); overlay.remove(); onClose(); },
     render,
+    /** The day of the date bar; an open field moves to its newest clear image up to that day. */
+    async setDay(d) {
+      if (!d || d === st.day) return;
+      st.day = d;
+      if (!st.shown || !current()) return;
+      if (st.view === "field") await loadDay();
+      else st.dayDirty = true;
+    },
   };
 }

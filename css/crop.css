@@ -1,7 +1,8 @@
-/* The crop section (js/crop/panel.js): a wider left panel, and the date bar, legend and nationwide views step aside. */
+/* The crop section (js/crop/panel.js): a wider left panel; the legend and nationwide views step aside. The date bar stays:
+ * it sets the day of the background image (a clear summer day makes the field easy to draw) and of the field's image. */
 body.crop .side { width: 320px; }
 body.crop .hazbar { left: 348px; max-width: calc(100vw - 348px - 70px); }
-body.crop #datebar, body.crop #date-fold, body.crop #legend, body.crop #t-view, body.crop #modes, body.crop #soum-box, body.crop #hint { display: none; }
+body.crop #legend, body.crop #t-view, body.crop #modes, body.crop #soum-box, body.crop #hint { display: none; }
 .crop-app h3 { margin: 6px 0 4px; font-size: 14px; }
 .crop-list { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 6px; }
 .crop-item { width: 100%; text-align: left; display: grid; gap: 2px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: rgba(0, 0, 0, .25); color: var(--ink); }
@@ -23,6 +24,7 @@ body.crop #datebar, body.crop #date-fold, body.crop #legend, body.crop #t-view, 
 .crop-chart polyline.now { stroke: #8fd18a; }
 .crop-chart polyline.past { stroke: rgba(200, 200, 200, .35); stroke-width: 1; }
 .crop-chart circle { fill: #8fd18a; }
+.crop-chart circle.sel { fill: #ffeb3b; stroke: #101214; stroke-width: 1; } /* the image shown on the map */
 .crop-soil { margin: 4px 0; padding-left: 16px; font-size: 12px; }
 .crop-msg { border-left: 3px solid var(--accent); padding-left: 8px; }
 .crop-app .note.warn { color: var(--warn); }

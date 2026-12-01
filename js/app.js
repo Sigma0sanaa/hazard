@@ -463,6 +463,7 @@ async function setDate(d) {
   syncSat();
   renderDateFold();
   state.downloads?.refresh();
+  if (state.crop) await state.cropPanel.setDay(d); // the field's image follows the picker too
   if (!state.manifest || !state.hazard) return;
   const my = ++state.dayToken;
   let day = null;
@@ -508,8 +509,8 @@ function leaveResults() {
   updateNotice();
 }
 
-/** The crop section is a workspace of its own, not a hazard: the nationwide layers, the day picker and the drawn box
- * step aside while it is open (js/crop/panel.js). */
+/** The crop section is a workspace of its own, not a hazard: the nationwide layers and the drawn box step aside while it
+ * is open (js/crop/panel.js). The day picker stays: it sets the day of the background image and of the field's image. */
 async function toggleCrop() {
   if (state.crop) { leaveCrop(); return; }
   if (state.hazard) await setHazard(null);
@@ -518,6 +519,7 @@ async function toggleCrop() {
   $("crop-app").hidden = false;
   setSide(true);
   renderScreen();
+  await state.cropPanel.setDay(state.date);
   await state.cropPanel.open();
 }
 function leaveCrop() {
