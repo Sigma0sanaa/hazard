@@ -5,11 +5,12 @@
 import { el, svg } from "../dom.js";
 import { makeGrid } from "../aoi/raster.js";
 import { CT, fill } from "./text.js";
-import { CROPS, checkRing, fieldBox, fieldHa, fromGeoJSON, fromKml, newField, toGeoJSON } from "./field.js";
+import { CROPS, FIELD, checkRing, fieldBox, fieldHa, fromGeoJSON, fromKml, newField, ringHa, toGeoJSON } from "./field.js";
 import { GROUPS, defaultIndex, indexById } from "./indices.js";
 import { createStore } from "./store.js";
 import { CLEAR_MIN, fieldStats, indexRaster, latestClear, mapLimit, seasonPasses, seasonSeries } from "./scenes.js";
 import { fieldSummary, trendOf } from "./monitor.js";
+import { addIcon } from "./addicons.js";
 import { wetnessFor } from "./radar.js";
 import { fieldForecast, fieldWeather, makeFrozenOn } from "./weather.js";
 import { openWeather } from "./weatherview.js";
@@ -31,7 +32,7 @@ const paletteOf = (id) => (id === "mndwi" || id === "ndwi" || id === "ndmi" ? PA
 /** The season a day belongs to: April to October of its year; January to March still show last year's season. */
 export const seasonYear = (day) => (Number(day.slice(5, 7)) >= 4 ? Number(day.slice(0, 4)) : Number(day.slice(0, 4)) - 1);
 
-export function createCropPanel({ map, root, getLang, store = createStore(), busy = () => {}, onClose = () => {}, open3d = null }) {
+export function createCropPanel({ map, root, getLang, store = createStore(), busy = () => {}, onClose = () => {}, open3d = null, onState = () => {} }) {
   const L = window.L;
   const T = () => CT[getLang()] ?? CT.mn;
   const st = { fields: [], view: "list", id: null, tab: "index", indexId: null, layer: "index", extra: null, points: null, nPoints: 12, scale: "absolute", msg: "", soil: undefined, token: 0, dayToken: 0, shown: false,
@@ -41,7 +42,14 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   const dayEnd = () => Math.min(Date.now(), Date.parse(st.day + "T23:59:59Z"));
   const yearNow = () => seasonYear(st.day);
   const outlines = L.layerGroup(), overlay = L.layerGroup();
-  const draw = initPolyDraw(map, { onDone: (ring) => { st.ring = ring; st.view = "form"; render(); }, onCancel: () => { st.view = "list"; render(); } });
+  const draw = initPolyDraw(map, {
+    onDone: (ring) => { st.draw = null; st.ring = ring; st.view = "form"; render(); },
+    onCancel: () => { st.draw = null; overlay.clearLayers(); st.view = "list"; render(); },
+    // a change of mode (drawing -> mending) rebuilds the panel; a moved corner only rewrites the line under the help
+    onChange: (info) => { const turned = info.mode !== st.draw?.mode; st.draw = info; if (turned) render(); else drawStatus(); },
+    areaHa: ringHa, maxHa: FIELD.maxKm2 * 100,
+  });
+  let drawEls = null; // the status line and finish button of the drawing view, rewritten as the pointer moves
   const current = () => st.fields.find((f) => f.id === st.id) ?? null;
   const guard = createGuard(() => [st.id, st.tab, st.layer === "index" ? st.indexId : "x:" + st.layer, st.day, yearNow()]);
   const summaries = new Map(); // field id -> { ix, day, mean, date, delta, at } for the list, of the day it was made for
@@ -153,22 +161,44 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
         el("b", { text: f.name }), el("span", { text: `${t.crops[f.crop] ?? f.crop} · ${Math.round(fieldHa(f))} ${t.ha}` }), statusOf(f))));
     const head = st.fields.length ? el("div", { class: "crop-mon" },
       el("span", { text: st.mon ? fill(t.mon_busy, { k: st.mon.done, n: st.mon.n }) : fill(t.mon_head, { n, m: st.fields.length, d: st.day }) }),
-      el("button", { type: "button", class: "linkish", text: allOn ? t.mon_none : t.mon_all, onclick: () => setWatch(st.fields.map((f) => f.id), !allOn) }),
-      el("button", { type: "button", class: "linkish", text: t.mon_refresh, disabled: !n || Boolean(st.mon), onclick: () => refreshWatched(true) })) : null;
+      el("button", { type: "button", class: "btn", text: allOn ? t.mon_none : t.mon_all, onclick: () => setWatch(st.fields.map((f) => f.id), !allOn) }),
+      el("button", { type: "button", class: "btn", text: t.mon_refresh, disabled: !n || Boolean(st.mon), onclick: () => refreshWatched(true) }),
+      el("button", { type: "button", class: "btn", text: t.show_all, onclick: fitAll })) : null;
     return [
       el("h3", { text: t.title }),
+      addSection(),
       head,
       st.fields.length ? el("ol", { class: "crop-list" }, ...items) : el("p", { class: "note", text: t.empty }),
       st.fields.length ? el("p", { class: "note small", text: t.mon_note }) : null,
-      el("div", { class: "crop-row" },
-        el("button", { type: "button", class: "btn", text: t.add_here, onclick: addHere }),
-        el("button", { type: "button", class: "btn", text: t.add_draw, onclick: () => { st.view = "draw"; st.msg = ""; render(); draw.start(); } })),
-      el("div", { class: "crop-row" },
-        el("label", { class: "btn file" }, t.import, el("input", { type: "file", accept: ".geojson,.json,.kml", hidden: true, onchange: (e) => importFile(e.target.files[0]) })),
-        el("button", { type: "button", class: "btn", text: t.export, disabled: !st.fields.length, onclick: exportFile })),
+      st.fields.length ? el("div", { class: "crop-row" }, el("button", { type: "button", class: "btn", text: t.export, onclick: exportFile })) : null,
       el("p", { class: "note small", text: t.day_hint }),
       el("p", { class: "note small", text: t.only_here }),
     ];
+  }
+
+  /** "Add a field": one button that opens the three ways (where I am, draw, a file), each with a line on when to use
+   * it. Open by itself while there is no field yet. */
+  function addSection() {
+    const t = T(), open = st.adding || !st.fields.length;
+    const way = (icon, title, note, attrs, ...kids) => el(attrs.tag ?? "button", { class: "crop-way", ...(attrs.tag ? {} : { type: "button", onclick: attrs.onclick }) },
+      addIcon(icon), el("span", {}, el("b", { text: title }), el("small", { text: note })), ...kids);
+    return el("section", { class: "crop-add" + (open ? " open" : "") },
+      el("button", { type: "button", class: "crop-add-btn", "aria-expanded": String(open), onclick: () => { st.adding = !open; render(); } },
+        el("span", { class: "crop-add-plus", "aria-hidden": "true", text: open ? "−" : "+" }), el("b", { text: t.add_title })),
+      open ? el("div", { class: "crop-ways" },
+        way("draw", t.add_draw_map, t.add_draw_d, { onclick: startDraw }),
+        way("here", t.add_here, t.add_here_d, { onclick: () => { st.adding = false; addHere(); } }),
+        way("file", t.import, t.add_file_d, { tag: "label" }, el("input", { type: "file", accept: ".geojson,.json,.kml", hidden: true, onchange: (e) => { st.adding = false; importFile(e.target.files[0]); } }))) : null);
+  }
+
+  function startDraw() { st.adding = false; st.view = "draw"; st.msg = ""; st.draw = null; render(); draw.start(); }
+
+  /** All the fields on the map, when the farmer asks: entering the section no longer flies to them by itself. */
+  function fitAll() {
+    if (!st.fields.length) return;
+    const b = st.fields.map(fieldBox).reduce((a, c) => ({ s: Math.min(a.s, c.s), n: Math.max(a.n, c.n), w: Math.min(a.w, c.w), e: Math.max(a.e, c.e) }));
+    const side = root.closest(".side") ?? root, right = Math.max(0, side.getBoundingClientRect().right);
+    map.fitBounds([[b.s, b.w], [b.n, b.e]], { paddingTopLeft: [right + 40, 80], paddingBottomRight: [80, 150], maxZoom: 14 });
   }
 
   async function addHere() {
@@ -186,15 +216,49 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     draw.start();
   }
 
+  const haText = (ha) => Math.round(ha).toLocaleString("en-US").replace(/,/g, " ");
+  /** The line under the drawing help: corners and area as they stand, and what a tap would do now. */
+  function drawStatus() {
+    if (!drawEls || st.view !== "draw") return;
+    const t = T(), d = st.draw ?? { mode: "draw", corners: 0, ha: 0, big: false, snapped: false };
+    const text = d.mode === "edit" ? fill(d.big ? t.edit_big : t.edit_ok, { ha: haText(d.ha) })
+      : d.snapped ? t.draw_snap
+      : d.big ? fill(t.draw_big, { ha: haText(d.ha) })
+      : d.corners ? fill(t.draw_stat, { n: d.corners, ha: haText(d.ha) }) : "";
+    drawEls.status.textContent = text;
+    drawEls.status.className = "note crop-draw-stat" + (d.big ? " warn" : d.snapped ? " ok" : "");
+    drawEls.finish.disabled = d.mode === "edit" ? d.big : d.corners < 3;
+    if (drawEls.undo) drawEls.undo.disabled = !d.corners;
+  }
+
+  /** Shrinks a field being mended to the limit and shows all of it, clear of this panel and of the date bar. */
+  function shrinkField() {
+    const r = draw.shrink();
+    if (!r) return;
+    const side = root.closest(".side") ?? root, right = Math.max(0, side.getBoundingClientRect().right);
+    map.fitBounds(L.latLngBounds(r), { paddingTopLeft: [right + 30, 80], paddingBottomRight: [80, 150] });
+  }
+
   function drawView() {
-    const t = T();
-    return [
-      el("p", { class: "note", text: t.draw_help }),
+    const t = T(), editing = st.draw?.mode === "edit";
+    const cancel = () => { draw.stop(); st.draw = null; overlay.clearLayers(); st.view = "list"; render(); };
+    drawEls = {
+      status: el("p", { class: "note crop-draw-stat" }),
+      finish: el("button", { type: "button", class: "btn", text: t.finish, onclick: () => draw.finish() }),
+      undo: editing ? null : el("button", { type: "button", class: "btn", text: t.undo, title: "Backspace", onclick: () => draw.undo() }),
+    };
+    const out = [
+      el("p", { class: "note", text: editing ? t.edit_help : t.draw_help }),
+      drawEls.status,
       el("p", { class: "note small", text: t.day_hint }),
       el("div", { class: "crop-row" },
-        el("button", { type: "button", class: "btn", text: t.finish, onclick: () => draw.finish() }),
-        el("button", { type: "button", class: "btn", text: t.cancel, onclick: () => { draw.stop(); overlay.clearLayers(); st.view = "list"; render(); } })),
+        drawEls.finish,
+        editing ? el("button", { type: "button", class: "btn", text: t.redraw, onclick: () => draw.redraw() }) : drawEls.undo,
+        editing ? el("button", { type: "button", class: "btn", text: t.shrink, onclick: shrinkField }) : null,
+        el("button", { type: "button", class: "btn", text: t.cancel, onclick: cancel })),
     ];
+    queueMicrotask(drawStatus);
+    return out;
   }
 
   /* ---------------------------------------------------------------- form */
@@ -254,10 +318,10 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     st.id = id; st.view = "field"; st.tab = "index"; st.msg = ""; st.pick = false; st.layer = "index"; st.extra = null; st.points = null;
     const f = current();
     st.indexId = defaultIndex({ sown: f.sown, day: st.day });
-    st.season = null; st.passes = null; st.latest = null; st.raster = null; st.series = null; st.past = null; st.weather = null; st.soilInfo = undefined; st.wet = null; st.change = null; st.dayDirty = false;
+    st.season = null; st.passes = null; st.latest = null; st.raster = null; st.series = null; st.past = null; st.weather = null; st.soilInfo = undefined; st.wet = null; st.change = null; st.dayDirty = false; st.forecast = null;
     drawOutlines();
-    const b = fieldBox(f);
-    map.fitBounds([[b.s, b.w], [b.n, b.e]], { padding: [40, 40] });
+    const b = fieldBox(f), side = root.closest(".side") ?? root, right = Math.max(0, side.getBoundingClientRect().right);
+    map.fitBounds([[b.s, b.w], [b.n, b.e]], { paddingTopLeft: [right + 40, 70], paddingBottomRight: [60, 140] }); // clear of this panel and of the date bar
     render();
     const token = ++st.token;
     const same = (fn) => async (...a) => { if (token === st.token) return fn(...a); };
@@ -405,7 +469,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
       svg("svg", { class: "chart crop-chart", viewBox: `0 0 ${W} ${H}` }, ...months,
         ...(st.past ?? []).map((p) => line(p.series, "past")), line(st.series ?? [], "now"),
         ...(st.series ?? []).map((r) => svg("circle", { class: r.date === st.latest?.date ? "sel" : null, cx: x(r.date), cy: y(r.mean), r: r.date === st.latest?.date ? 3.5 : 2 }))),
-      st.past ? el("p", { class: "note small", text: t.past_note }) : el("button", { type: "button", class: "linkish", text: t.past, onclick: loadPast }),
+      st.past ? el("p", { class: "note small", text: t.past_note }) : el("button", { type: "button", class: "btn past", text: t.past, onclick: loadPast }),
     ];
   }
 
@@ -551,7 +615,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   async function showWeather() {
     const f = current();
     busy(true);
-    try { openWeather({ t: T(), field: f, data: await fieldForecast(f) }); }
+    try { const data = await fieldForecast(f); if (current() !== f) return; st.forecast = data; openWeather({ t: T(), field: f, data }); }
     catch (e) { say(T().failed + e.message); } finally { busy(false); }
   }
 
@@ -614,9 +678,9 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
         : el("dl", { class: "crop-dl" }, el("dt", { text: `${st.latest.date} − ${c.prev}` }), el("dd", {}, el("b", { text: c.stats ? `${c.stats.mean >= 0 ? "+" : ""}${fmt(c.stats.mean)}` : "—" }))),
       el("p", { class: "note small", text: t.change_note })];
     } else if (st.tab === "wet") body = [wetBlock()];
-    else body = [el("p", { class: "note small", text: t.note3d })];
+    else body = [];
     return [
-      el("button", { type: "button", class: "linkish", text: t.back, onclick: () => { st.id = null; st.view = "list"; st.token++; overlay.clearLayers(); drawOutlines(); render(); refreshWatched(); } }),
+      el("button", { type: "button", class: "btn back", text: t.back, onclick: () => { st.id = null; st.view = "list"; st.token++; overlay.clearLayers(); drawOutlines(); render(); refreshWatched(); } }),
       el("h3", { text: f.name }),
       el("p", { class: "note small", text: `${t.crops[f.crop] ?? f.crop} · ${Math.round(fieldHa(f))} ${t.ha}${f.sown ? ` · ${t.sown}: ${f.sown}` : ""}` }),
       el("div", { class: "crop-row" },
@@ -633,6 +697,51 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     if (st.view === "field" && st.dayDirty) { st.dayDirty = false; loadDay(); return; } // a day picked while the form was open
     const v = st.view === "draw" ? drawView() : st.view === "form" || st.view === "edit" ? formView() : st.view === "field" ? fieldView() : listView();
     root.replaceChildren(...[st.msg ? el("p", { class: "note crop-msg", text: st.msg }) : null, ...v.flat()].filter(Boolean));
+    onState();
+  }
+
+  /* ---------------------------------------------------------------- what the helper reads (js/crop/helper.js) */
+  const statsMemo = new WeakMap(); // the same raster is summed once, however often the panel is drawn
+  const statsOf = (values, mask) => {
+    if (!values) return null;
+    if (!statsMemo.has(values)) statsMemo.set(values, fieldStats(values, mask));
+    return statsMemo.get(values);
+  };
+  /** Everything the screen shows, as plain numbers. */
+  function context() {
+    const f = current(), onField = st.view === "field" && f;
+    const s = onField && st.raster ? statsOf(st.raster.values, st.raster.mask) : null;
+    let delta = null, prevDate = null;
+    if (s && st.latest) {
+      const clear = (st.passes ?? []).filter((p) => p.share !== null && p.share >= CLEAR_MIN && p.date < st.latest.date).pop();
+      const pm = clear && st.series ? st.series.find((q) => q.date === clear.date)?.mean : null;
+      if (Number.isFinite(pm)) { delta = s.mean - pm; prevDate = clear.date; }
+    }
+    const ix = onField && st.indexId ? indexById(st.indexId) : null;
+    const w = st.wet;
+    return {
+      view: st.view, day: st.day, today: today(),
+      fields: st.fields.map((x) => { const v = summaries.get(x.id), ok = v && v.day === st.day && !v.error; return { name: x.name, watched: watched(x), trend: ok ? trendOf(v.delta) : "none", mean: ok ? v.mean : null }; }),
+      draw: st.view === "draw" ? (st.draw ?? { mode: "draw", corners: 0 }) : null,
+      field: onField ? { name: f.name, crop: f.crop, ha: fieldHa(f), sown: f.sown, fallow: f.fallowYears.includes(yearNow()) } : null,
+      tab: st.tab, layer: st.layer, ix: ix ? { id: ix.id, range: ix.range } : null,
+      stats: st.tab === "index" && st.layer === "index" ? s : null, delta, prevDate,
+      latest: onField && st.latest ? { date: st.latest.date, cloud: Math.round((1 - st.latest.share) * 100) } : null,
+      noClear: Boolean(onField && st.passes && !st.latest),
+      change: onField && st.change ? (st.change.none ? { none: true } : { mean: st.change.stats?.mean ?? null, prev: st.change.prev }) : null,
+      wet: onField && w ? (w.reason ? { reason: w.reason, date: w.date } : { mean: statsOf(w.values, w.mask)?.mean ?? null, date: w.date }) : null,
+      weather: onField ? st.weather : null, forecast: onField ? st.forecast ?? null : null,
+      // the season's highest mean so far, for "now is n% of this season's peak"
+      peak: onField && st.series?.length ? st.series.filter((q) => Number.isFinite(q.mean) && (!st.latest || q.date <= st.latest.date)).reduce((a, q) => (!a || q.mean > a.mean ? q : a), null) : null,
+    };
+  }
+  /** Where the open field's results lie on the screen, for the helper to keep clear of. */
+  function focusRect() {
+    const f = st.view === "field" ? current() : null;
+    if (!f || !st.shown) return null;
+    const b = fieldBox(f), box = map.getContainer().getBoundingClientRect();
+    const a = map.latLngToContainerPoint([b.n, b.w]), c = map.latLngToContainerPoint([b.s, b.e]);
+    return { x: box.left + Math.min(a.x, c.x), y: box.top + Math.min(a.y, c.y), w: Math.abs(c.x - a.x), h: Math.abs(c.y - a.y) };
   }
 
   return {
@@ -640,15 +749,13 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
       st.shown = true;
       outlines.addTo(map); overlay.addTo(map);
       await reload();
-      render();
-      if (st.fields.length && !st.id) {
-        const b = st.fields.map(fieldBox).reduce((a, c) => ({ s: Math.min(a.s, c.s), n: Math.max(a.n, c.n), w: Math.min(a.w, c.w), e: Math.max(a.e, c.e) }));
-        map.fitBounds([[b.s, b.w], [b.n, b.e]], { padding: [60, 60], maxZoom: 14 });
-      }
+      render(); // the map stays where it was: the farmer flies to a field by tapping it, or to all of them with "show all"
       if (!st.id) refreshWatched();
     },
     close() { st.shown = false; st.token++; monToken++; st.mon = null; draw.stop(); outlines.remove(); overlay.remove(); onClose(); },
     render,
+    context,
+    focusRect,
     /** The day of the date bar; an open field moves to its newest clear image up to that day. */
     async setDay(d) {
       if (!d || d === st.day) return;

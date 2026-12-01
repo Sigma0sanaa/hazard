@@ -41,7 +41,7 @@ export async function openField3d(field, pass, id, { lang = "mn" } = {}) {
   const close = () => { cancelAnimationFrame(raf); scene?.dispose(); box.remove(); };
   const box = el("section", { class: "crop3d glass", role: "dialog", "aria-label": t.open3d },
     el("header", {}, el("b", { text: `${indexById(id).name[lang] ?? indexById(id).name.mn} · ${pass.date}` }), el("button", { type: "button", class: "av-btn", text: "×", "aria-label": "×", onclick: close })),
-    view, status, el("p", { class: "note small", text: t.note3d }));
+    view, status);
   document.body.append(box);
   try {
     const g = grid3d(marginBox(field));

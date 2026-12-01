@@ -34,6 +34,21 @@ export const MONGOLIA_BBOX = [41.5, 87.5, 52.3, 120.0];
 export const INTRO_CENTER = [46.971, 103.034];
 /** How far the map may be moved ([[south, west], [north, east]]); the opening keeps its first view inside it as the map does. */
 export const MAP_MAX_BOUNDS = [[30, 65], [62, 145]];
+/** Deepest zoom of the map: the nationwide views stop at 12 (the daily GIBS images are 250 m to 1 km, finer zoom shows
+ * nothing new); the crop section goes to 18, where a field's corners can be placed to a few metres. */
+export const MAP_MAX_ZOOM = { hazard: 12, crop: 18 };
+/**
+ * Sharp background of the crop section: the Sentinel-2 cloudless mosaic of EOX at 10 m, shown from zoom 10 on (the
+ * daily 250 m image stays below that) so a field can be drawn where the daily image is only a blur. Its native levels
+ * go to 14 in EPSG:3857 (EOX's layer list); deeper zooms enlarge level 14. The 2018 and later mosaics are licensed
+ * CC BY-NC-SA 4.0 (non-commercial use, attribution required); the 2016 one is CC BY 4.0. A failed tile leaves the
+ * daily image underneath visible.
+ */
+export const DETAIL_BASE = {
+  url: "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg",
+  minZoom: 10, maxNativeZoom: 14,
+  attribution: '<a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2024)',
+};
 
 /** The Earth Engine App that maps a flood inside a drawn area at 10-30 m (gee_app/flood_aoi.js, published from the Code Editor). */
 export const FLOOD_APP_URL = "https://temp-support-478105.projects.earthengine.app/view/flood-aoi";
@@ -150,11 +165,23 @@ export const API = {
  * `versions` (newest first) is for a sensor flown on several satellites: each serves the days from its `from` on, because
  * one satellite's record can stop while the sensor carries on. Suomi NPP stops at 2026-11-02 in GIBS, read on 2026-11-07.
  * `from` is the first day of the record; days before it have nothing to show.
+ * `static: true` marks the dateless third-party base maps (not GIBS): `url` is the tile template as it stands, `nativeZoom` the
+ * deepest zoom the server has, `maxZoom` how far the map may be enlarged, `attribution` the HTML credit Leaflet shows.
  */
 export const GIBS = {
   base: "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best",
   wms: "https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi",
   layers: [
+    { key: "topo", kind: "base", static: true, url: "https://tile.opentopomap.org/{z}/{x}/{y}.png", nativeZoom: 17, maxZoom: 17,
+      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, SRTM · © <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)',
+      sensor: "OpenTopoMap", res: "—", source: "OpenTopoMap (CC-BY-SA), © OpenStreetMap contributors, SRTM", when: null },
+    { key: "osm", kind: "base", static: true, url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", nativeZoom: 19, maxZoom: 18,
+      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      sensor: "OpenStreetMap", res: "—", source: "© OpenStreetMap contributors (ODbL)", when: null },
+    // EOX lists zoom 0-14 for the 2024 layer; the row comes before the column in the address.
+    { key: "s2cloudless", kind: "base", static: true, url: "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg", nativeZoom: 14, maxZoom: 17,
+      attribution: '<a href="https://s2maps.eu">Sentinel-2 cloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2024)',
+      sensor: "Sentinel-2 cloudless (EOX)", res: "10 m", source: "Sentinel-2 cloudless by EOX IT Services GmbH, CC BY-NC-SA 4.0, contains modified Copernicus Sentinel data 2024", when: "2024" },
     { key: "truecolor_terra", kind: "base", id: "MODIS_Terra_CorrectedReflectance_TrueColor", ext: "jpg", tms: "GoogleMapsCompatible_Level9", sensor: "MODIS Terra", res: "250 m" },
     { key: "truecolor_aqua", kind: "base", id: "MODIS_Aqua_CorrectedReflectance_TrueColor", ext: "jpg", tms: "GoogleMapsCompatible_Level9", sensor: "MODIS Aqua", res: "250 m", from: "2002-07-03" },
     { key: "truecolor_viirs", kind: "base", ext: "jpg", tms: "GoogleMapsCompatible_Level9", res: "250 m", versions: [

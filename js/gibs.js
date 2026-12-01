@@ -1,8 +1,10 @@
 /* NASA GIBS (Global Imagery Browse Services) helpers for Leaflet, EPSG:3857 "best" endpoint.
  * WMTS REST pattern: {base}/{layer}/default/{date}/{TileMatrixSet}/{z}/{row}/{col}.{ext}
  * Layer ids and matrix sets in config.js come from GIBS's GetCapabilities. Sparse layers (flood, water, HLS
- * swaths) answer 404 for tiles without data; Leaflet simply leaves those tiles empty. */
-import { GIBS, MONGOLIA_BBOX } from "./config.js";
+ * swaths) answer 404 for tiles without data; Leaflet simply leaves those tiles empty.
+ * Entries marked `static` in config.js (OpenTopoMap, OpenStreetMap, EOX Sentinel-2 cloudless) are dateless third-party maps:
+ * their address is fixed and no day is ever checked. */
+import { GIBS, MAP_MAX_ZOOM, MONGOLIA_BBOX } from "./config.js";
 
 /** UTC date "YYYY-MM-DD", `offsetDays` from today (negative = past). */
 export function utcDate(offsetDays = 0, now = new Date()) {
@@ -23,7 +25,11 @@ export function versionAt(def, date) {
 
 export const firstDate = (def) => def.versions?.at(-1).from ?? def.from ?? null;
 
+/** Deepest zoom the server has tiles for; the map enlarges them beyond it. */
+export const nativeZoom = (def) => def.nativeZoom ?? maxNativeZoom(def.tms);
+
 export function tileTemplate(layer, date) {
+  if (layer.static) return layer.url;
   const l = versionAt(layer, date) ?? layer;
   return `${GIBS.base}/${l.id}/default/${date}/${l.tms}/{z}/{y}/{x}.${l.ext}`;
 }
@@ -85,6 +91,7 @@ const published = new Map();
 /** Whether GIBS has published a layer for a day: one tile over central Mongolia answers 200 when it has, 400 or 404 when it
  * has not (yet). Fire layers (WMS) and sparse 30 m layers are not tested. null = the check itself failed. */
 export function hasDay(def, date) {
+  if (def.static) return Promise.resolve(true);
   const l = versionAt(def, date);
   if (!l) return Promise.resolve(false);
   if (def.type === "wms" || def.sparse) return Promise.resolve(true);
@@ -108,12 +115,28 @@ export async function lastDay(def, date, back = def.period ? 20 : 10) {
   return null;
 }
 
-/** Leaflet layer for a GIBS definition and a UTC date. Needs the global `L`. */
+/** Leaflet layer for a GIBS definition and a UTC date. Needs the global `L`. Every layer may be enlarged to the crop
+ * section's zoom 18; how deep the map itself goes is set by the map (app.js zoomLimit). */
 export function makeLayer(L, def, date) {
-  const common = { opacity: def.opacity ?? (def.kind === "base" ? 1 : 0.8), zIndex: def.kind === "base" ? 1 : 5, maxZoom: 12, attribution: "Imagery: NASA GIBS/ESDIS" };
+  const common = { opacity: def.opacity ?? (def.kind === "base" ? 1 : 0.8), zIndex: def.kind === "base" ? 1 : 5, maxZoom: MAP_MAX_ZOOM.crop, attribution: "Imagery: NASA GIBS/ESDIS" };
   if (def.type === "wms") {
     return L.tileLayer.wms(GIBS.wms, { ...common, layers: def.id, format: "image/png", transparent: true, version: "1.1.1", styles: "", TIME: date });
   }
-  // Asked for with CORS, like the tiles the pixel check and the downloads read, so that the browser cache serves them all.
+  if (def.static) {
+    // No crossOrigin here: a host without CORS headers must still show. Downloads load their own CORS images (export.js).
+    return L.tileLayer(def.url, { opacity: 1, zIndex: 1, maxNativeZoom: def.nativeZoom, maxZoom: MAP_MAX_ZOOM.crop, attribution: def.attribution });
+  }
+  // GIBS tiles are asked for with CORS, like the tiles the pixel check and the downloads read, so that the browser cache serves them all.
   return L.tileLayer(tileTemplate(def, date), { ...common, crossOrigin: "anonymous", maxNativeZoom: maxNativeZoom(def.tms) });
 }
+
+/** The zoom 5 tile over Ulaanbaatar, used for the thumbnails in the base map picker. */
+export const THUMB = { z: 5, x: 25, y: 11 };
+
+export const thumbUrl = (def, date) => tileTemplate(def, date).replace("{z}", THUMB.z).replace("{y}", THUMB.y).replace("{x}", THUMB.x);
+
+/** The remembered base map if it still names a base layer, else MODIS Terra. */
+export const initialBase = (stored, layers = GIBS.layers) => (layers.some((l) => l.key === stored && l.kind === "base") ? stored : "truecolor_terra");
+
+/** A tile server that is down or blocking: at least 8 tiles failed and no more tiles loaded than failed. */
+export const tilesFailing = ({ loaded, failed }) => failed >= 8 && failed >= loaded;
