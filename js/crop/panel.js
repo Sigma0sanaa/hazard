@@ -6,11 +6,14 @@ import { el, svg } from "../dom.js";
 import { makeGrid } from "../aoi/raster.js";
 import { CT, fill } from "./text.js";
 import { CROPS, checkRing, fieldBox, fieldHa, fromGeoJSON, fromKml, newField, toGeoJSON } from "./field.js";
-import { INDICES, SIMPLE, defaultIndex, indexById } from "./indices.js";
+import { GROUPS, defaultIndex, indexById } from "./indices.js";
 import { createStore } from "./store.js";
 import { CLEAR_MIN, fieldStats, indexRaster, latestClear, seasonPasses, seasonSeries } from "./scenes.js";
 import { wetnessFor } from "./radar.js";
-import { fieldWeather, makeFrozenOn } from "./weather.js";
+import { fieldForecast, fieldWeather, makeFrozenOn } from "./weather.js";
+import { openWeather } from "./weatherview.js";
+import { ZONES, samplingPoints } from "./layers.js";
+import { elevation, productivity, satelliteImage, soilBrightness } from "./fieldlayers.js";
 import { loadSoil, soilOfField, textureOf, topWaterMm } from "./soil.js";
 import { PALETTES, paint, scaleFor, toCanvas } from "./colors.js";
 import { initPolyDraw, locate } from "./draw.js";
@@ -28,11 +31,11 @@ export const seasonYear = (day) => (Number(day.slice(5, 7)) >= 4 ? Number(day.sl
 export function createCropPanel({ map, root, getLang, store = createStore(), busy = () => {}, onClose = () => {}, open3d = null }) {
   const L = window.L;
   const T = () => CT[getLang()] ?? CT.mn;
-  const st = { fields: [], view: "list", id: null, tab: "index", indexId: null, scale: "absolute", msg: "", soil: undefined, token: 0, shown: false };
+  const st = { fields: [], view: "list", id: null, tab: "index", indexId: null, layer: "index", extra: null, points: null, nPoints: 12, scale: "absolute", msg: "", soil: undefined, token: 0, shown: false };
   const outlines = L.layerGroup(), overlay = L.layerGroup();
   const draw = initPolyDraw(map, { onDone: (ring) => { st.ring = ring; st.view = "form"; render(); }, onCancel: () => { st.view = "list"; render(); } });
   const current = () => st.fields.find((f) => f.id === st.id) ?? null;
-  const guard = createGuard(() => [st.id, st.tab, st.indexId]);
+  const guard = createGuard(() => [st.id, st.tab, st.layer === "index" ? st.indexId : "x:" + st.layer]);
   const summaries = new Map(); // field id -> { ix, mean, date, delta } of the last view, for the list
   const say = (m) => { st.msg = m; render(); };
 
@@ -165,7 +168,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   /* ---------------------------------------------------------------- one field */
   async function openField(id) {
     draw.stop();
-    st.id = id; st.view = "field"; st.tab = "index"; st.msg = "";
+    st.id = id; st.view = "field"; st.tab = "index"; st.msg = ""; st.layer = "index"; st.extra = null; st.points = null;
     const f = current();
     const day = iso(Date.now());
     st.indexId = defaultIndex({ sown: f.sown, day });
@@ -203,7 +206,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     const r = await indexRaster(f, st.latest, st.indexId);
     if (!ok()) return;
     st.raster = r;
-    if (st.tab === "index") repaintIndex();
+    if (st.tab === "index" && st.layer === "index") repaintIndex();
     render();
     saveSummary();
   }
@@ -221,7 +224,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   }
 
   async function setIndex(id) {
-    st.indexId = id; st.series = null; st.past = null; st.raster = null; st.change = null; render();
+    st.indexId = id; st.layer = "index"; st.extra = null; st.points = null; st.series = null; st.past = null; st.raster = null; st.change = null; render();
     const f = current(), ok = guard.ticket("series", ["id", "ix"]);
     if (st.tab === "change") showChange();
     busy(true);
@@ -232,7 +235,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   async function setTab(tab) {
     st.tab = tab; render();
     const f = current();
-    if (tab === "index") { repaintIndex(); return; }
+    if (tab === "index") { if (st.layer === "index") repaintIndex(); else paintExtra(); return; }
     if (tab === "change") return showChange();
     if (tab === "wet") {
       const ok = guard.ticket("wet", ["id", "tab"]);
@@ -344,22 +347,129 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
       el("p", { class: "note small", text: t.wet_note }));
   }
 
+  /* ---------------------------------------------------------------- other layers */
+  const ZONE_COL = { [ZONES.low]: [215, 48, 39], [ZONES.mid]: [254, 224, 139], [ZONES.high]: [26, 152, 80] };
+  const EARTH = [[40, 30, 20], [110, 85, 60], [170, 140, 105], [220, 200, 170], [245, 235, 215]];   // dark → light soil
+  const TERRAIN = [[30, 110, 60], [140, 180, 90], [235, 220, 140], [190, 140, 90], [150, 110, 90]]; // low → high
+
+  function paintExtra() {
+    const x = st.extra;
+    overlay.clearLayers();
+    if (!x || x.loading || x.none) return;
+    if (st.layer === "sat") { putCanvas(toCanvas(x.rgba, x.grid, window), x.grid); return; }
+    if (st.layer === "prod") {
+      const rgba = new Uint8ClampedArray(x.zone.length * 4);
+      for (let i = 0; i < x.zone.length; i++) if (x.mask[i] && x.zone[i]) rgba.set([...ZONE_COL[x.zone[i]], 235], i * 4);
+      putCanvas(toCanvas(rgba, x.grid, window), x.grid);
+      for (const p of st.points ?? []) L.circleMarker([p.lat, p.lon], { radius: 7, color: "#111", weight: 1, fillColor: "#fff", fillOpacity: 1 }).bindTooltip(String(p.n), { permanent: true, direction: "center", className: "crop-pt" }).addTo(overlay);
+      return;
+    }
+    const pal = st.layer === "elev" ? TERRAIN : EARTH;
+    paintRaster(x.values, x.grid, x.mask, pal, scaleFor("relative", x.values, x.mask, [0, 1])); // height and soil brightness only mean something within the field
+  }
+  function putCanvas(cv, g) {
+    const s2 = g.north - g.h * g.dy, e = g.west + g.w * g.dx;
+    L.imageOverlay(cv.toDataURL(), [[s2, g.west], [g.north, e]], { opacity: 0.95, className: "crop-raster", interactive: false }).addTo(overlay);
+  }
+
+  async function setLayer(name) {
+    st.layer = name; st.extra = name === "prod" ? null : { loading: true }; st.points = null;
+    overlay.clearLayers(); render();
+    if (name === "prod") return; // computed on request: it reads every season since 2017
+    const f = current(), ok = guard.ticket("extra", ["id", "tab", "ix"]);
+    busy(true);
+    try {
+      const x = name === "sat" ? (st.latest ? await satelliteImage(f, st.latest) : { none: true })
+        : name === "elev" ? await elevation(f)
+        : (await soilBrightness(f, store, seasonYear(iso(Date.now())))) ?? { none: true };
+      if (!ok()) return;
+      st.extra = x; paintExtra(); render();
+    } catch (e) { if (ok()) say(T().failed + e.message); } finally { busy(false); }
+  }
+
+  async function runProductivity() {
+    const f = current(), ok = guard.ticket("extra", ["id", "tab", "ix"]), t = T();
+    st.extra = { loading: true, step: "" }; render();
+    try {
+      const x = await productivity(f, store, seasonYear(iso(Date.now())), (y) => { if (ok()) { st.extra = { loading: true, step: fill(t.prod_step, { y }) }; render(); } });
+      if (!ok()) return;
+      st.extra = x ?? { none: true }; paintExtra(); render();
+    } catch (e) { if (ok()) { st.extra = null; say(T().failed + e.message); } }
+  }
+
+  function placePoints(n) {
+    const x = st.extra;
+    st.nPoints = n;
+    st.points = samplingPoints(x.zone, x.grid, x.mask, n);
+    paintExtra(); render();
+  }
+
+  function downloadPoints() {
+    const f = current(), t = T();
+    const fc = { type: "FeatureCollection", features: st.points.map((p) => ({ type: "Feature", properties: { n: p.n, zone: t.zone[p.zone], field: f.name }, geometry: { type: "Point", coordinates: [Number(p.lon.toFixed(6)), Number(p.lat.toFixed(6))] } })) };
+    const a = el("a", { href: URL.createObjectURL(new Blob([JSON.stringify(fc, null, 1)], { type: "application/geo+json" })), download: `deej_${f.name}_${iso(Date.now())}.geojson` });
+    document.body.append(a); a.click(); a.remove();
+  }
+
+  function extraBlock() {
+    const t = T(), x = st.extra;
+    if (st.layer === "prod" && !x) return [el("button", { type: "button", class: "btn", text: t.prod_run, onclick: runProductivity }), el("p", { class: "note small", text: t.prod_note })];
+    if (x?.loading) return [el("p", { class: "note", text: x.step || t.loading })];
+    if (st.layer === "sat") return [el("p", { class: "note small", text: x?.none ? t.no_clear : `${t.sat_note} ${st.latest?.date ?? ""}` })];
+    if (st.layer === "elev") return [x?.stats ? el("p", { class: "note", text: fill(t.elev_line, { min: Math.round(x.stats.min), max: Math.round(x.stats.max), r: x.stats.range.toFixed(0) }) }) : null, el("p", { class: "note small", text: t.elev_note })];
+    if (st.layer === "soilb") return [el("p", { class: "note small", text: x?.none ? t.soilb_none : fill(t.soilb_note, { n: x.dates.length, d: x.dates.join(", ") }) })];
+    if (st.layer === "prod") {
+      if (x.none) return [el("p", { class: "note", text: t.prod_none })];
+      const share = { 1: 0, 2: 0, 3: 0 }, stab = [];
+      let all = 0;
+      for (let i = 0; i < x.zone.length; i++) if (x.mask[i] && x.zone[i]) { share[x.zone[i]]++; all++; if (Number.isFinite(x.stable[i])) stab.push(x.stable[i]); }
+      const n = el("input", { class: "field", type: "number", min: "1", max: "60", value: String(st.nPoints) });
+      return [
+        el("dl", { class: "crop-dl" }, ...[3, 2, 1].flatMap((k) => [el("dt", {}, el("i", { class: "crop-sw", style: `background:rgb(${ZONE_COL[k].join(",")})` }), " ", t.zone[k]), el("dd", { text: `${Math.round((100 * share[k]) / all)} %` })]),
+          el("dt", { text: t.stability }), el("dd", { text: `${Math.round((100 * stab.reduce((a, b) => a + b, 0)) / Math.max(1, stab.length))} %` })),
+        el("p", { class: "note small", text: fill(t.years_used, { n: x.years, d: x.dates.join(", ") }) }),
+        el("h3", { text: t.sample }),
+        el("div", { class: "crop-row" }, el("label", { class: "crop-lab" }, t.sample_n, n),
+          el("button", { type: "button", class: "btn", text: t.sample_run, onclick: () => placePoints(Math.max(1, Math.min(60, Number(n.value) || 12))) })),
+        st.points ? el("button", { type: "button", class: "btn", text: t.sample_dl, onclick: downloadPoints }) : null,
+        st.points ? el("ol", { class: "crop-soil" }, ...st.points.map((p) => el("li", { text: `${t.zone[p.zone]}: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}` }))) : null,
+        el("p", { class: "note small", text: t.sample_note }), el("p", { class: "note small", text: t.prod_note })];
+    }
+    return [];
+  }
+
+  async function showWeather() {
+    const f = current();
+    busy(true);
+    try { openWeather({ t: T(), field: f, data: await fieldForecast(f) }); }
+    catch (e) { say(T().failed + e.message); } finally { busy(false); }
+  }
+
   function fieldView() {
     const t = T(), f = current();
     if (!f) { st.view = "list"; return listView(); }
     const yr = seasonYear(iso(Date.now())), fallow = f.fallowYears.includes(yr);
-    const sel = el("select", { class: "field", onchange: (e) => setIndex(e.target.value) },
-      ...SIMPLE.map((id) => el("option", { value: id, text: indexById(id).name[getLang()] ?? indexById(id).name.mn, selected: id === st.indexId })),
-      el("optgroup", { label: t.expert }, ...INDICES.filter((ix) => !ix.simple).map((ix) => el("option", { value: ix.id, text: ix.name[getLang()] ?? ix.name.mn, selected: ix.id === st.indexId }))));
+    const cur = st.layer === "index" ? st.indexId : "x:" + st.layer;
+    const opt = (id) => el("option", { value: id, text: `${id.toUpperCase()} · ${indexById(id).name[getLang()] ?? indexById(id).name.mn}`, selected: cur === id });
+    const xopt = (k) => el("option", { value: "x:" + k, text: t[k], selected: cur === "x:" + k });
+    const sel = el("select", { class: "field", "aria-label": t.layer, onchange: (e) => {
+      const v = e.target.value;
+      if (v === "x:smi") setTab("wet"); else if (v.startsWith("x:")) setLayer(v.slice(2)); else setIndex(v);
+    } },
+      el("optgroup", { label: t.grp_veg }, ...GROUPS.veg.map(opt)),
+      el("optgroup", { label: t.grp_moist }, ...GROUPS.moist.map(opt), xopt("smi")),
+      el("optgroup", { label: t.grp_other }, ...["sat", "prod", "soilb", "elev"].map(xopt)));
+    const coloring = el("label", { class: "crop-lab" }, t.coloring, el("select", { class: "field", onchange: (e) => { st.scale = e.target.value; setTab("index"); } },
+      el("option", { value: "absolute", text: t.col_std, selected: st.scale === "absolute" }), el("option", { value: "relative", text: t.col_con, selected: st.scale === "relative" })));
     const tabs = el("div", { class: "crop-tabs" }, ...[["index", t.tab_index], ["change", t.tab_change], ["wet", t.tab_wet], ["3d", t.tab_3d]].map(([k, label]) =>
       el("button", { type: "button", class: "pick" + (st.tab === k ? " on" : ""), "aria-pressed": String(st.tab === k), text: label, disabled: k === "3d" && !open3d, onclick: () => setTab(k) })));
     const latest = st.latest
       ? `${t.latest}: ${st.latest.date} · ${(() => { const d = Math.round((Date.now() - Date.parse(st.latest.date)) / DAY); return d < 1 ? t.today : fill(t.ago, { d }); })()} · ${fill(t.cloud, { p: Math.round((1 - st.latest.share) * 100) })}`
       : st.passes ? t.no_clear : t.loading;
     let body;
-    if (st.tab === "index") {
-      body = [sel, el("div", { class: "crop-row" }, ...["absolute", "relative"].map((m) => el("label", { class: "check" },
-        el("input", { type: "radio", name: "crop-scale", checked: st.scale === m, onchange: () => { st.scale = m; setTab("index"); } }), el("span", { text: m === "absolute" ? t.scale_abs : t.scale_rel })))),
+    if (st.tab === "index" && st.layer !== "index") body = [sel, ...extraBlock()];
+    else if (st.tab === "index") {
+      body = [sel, coloring,
         statsBlock(), fallow ? el("p", { class: "note", text: t.fallow_note }) : null, chart(), el("p", { class: "note small", text: `${indexById(st.indexId).source}. ${t.src}` })];
     } else if (st.tab === "change") {
       const c = st.change;
@@ -373,6 +483,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
       el("h3", { text: f.name }),
       el("p", { class: "note small", text: `${t.crops[f.crop] ?? f.crop} · ${Math.round(fieldHa(f))} ${t.ha}${f.sown ? ` · ${t.sown}: ${f.sown}` : ""}` }),
       el("div", { class: "crop-row" },
+        el("button", { type: "button", class: "btn", text: t.weather_open, onclick: showWeather }),
         el("button", { type: "button", class: "btn", text: t.edit, onclick: () => { st.view = "edit"; render(); } }),
         el("button", { type: "button", class: "btn", text: t.del, onclick: async () => { if (!window.confirm(fill(t.del_q, { n: f.name }))) return; await store.remove(f.id); st.id = null; st.view = "list"; overlay.clearLayers(); await reload(); render(); } })),
       el("p", { class: "note", text: latest }),

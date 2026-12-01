@@ -56,6 +56,11 @@ export const INDICES = [
     "Gitelson et al. 2003, Geophysical Research Letters 30:1248 (CIgreen)", (b) => sub(div(b.B08, b.B03), 1)),
   def("cire", "CIred-edge", "CIred-edge", ["B07", "B05"], 20, [0, 6], false,
     "Gitelson et al. 2003, Geophysical Research Letters 30:1248; Clevers & Gitelson 2013 (CIred-edge, B7/B5)", (b) => sub(div(b.B07, b.B05), 1)),
+  def("reci", "RECI (улаан ирмэгийн хлорофилл)", "RECI (red-edge chlorophyll)", ["B08", "B05"], 10, [0, 8], false,
+    "Gitelson et al. 2005, Geophysical Research Letters 32:L08403 (CI red edge = NIR/RE − 1); OneSoil's RECI layer", (b) => sub(div(b.B08, b.B05), 1)),
+  def("mcari", "MCARI", "MCARI", ["B05", "B04", "B03"], 20, [0, 1.5], false,
+    "Daughtry et al. 2000, Remote Sensing of Environment 74:229–239; Sentinel-2 form of ESA SNAP and the Index DataBase",
+    (b) => mul(sub(sub(b.B05, b.B04), mul(0.2, sub(b.B05, b.B03))), div(b.B05, b.B04))),
   def("mtci", "MTCI", "MTCI", ["B06", "B05", "B04"], 20, [0, 6], false,
     "Dash & Curran 2004, International Journal of Remote Sensing 25:5403–5413 (MTCI)", (b) => div(sub(b.B06, b.B05), sub(b.B05, b.B04))),
   def("arvi2", "ARVI2 (NDVI-ийн шугаман хувиргалт)", "ARVI2 (a linear rescale of NDVI)", ["B08", "B04"], 10, [-0.4, 1], false,
@@ -68,6 +73,13 @@ export const INDICES = [
   def("ndwi", "NDWI (McFeeters)", "NDWI (McFeeters)", ["B03", "B08"], 10, [-1, 1], false,
     "McFeeters 1996, International Journal of Remote Sensing 17:1425–1432 (NDWI)", (b, m) => m.nd(b.B03, b.B08)),
 ];
+
+/** The layer menu, grouped as farm apps do (OneSoil: Vegetation, Moisture). PRI is not offered: it needs 531 nm and
+ * Sentinel-2's nearest band, B3, is centred at 560 nm, so any Sentinel-2 "PRI" would be a different index. */
+export const GROUPS = {
+  veg: ["ndvi", "ndre", "msavi2", "reci", "mcari", "evi", "savi", "gndvi", "cigreen", "cire", "mtci", "arvi2", "rbndvi", "nbr"],
+  moist: ["ndmi", "ndwi", "mndwi"],
+};
 
 /** The five layers a farmer sees first. */
 export const SIMPLE = ["msavi2", "ndvi", "ndre", "ndmi", "mndwi"];

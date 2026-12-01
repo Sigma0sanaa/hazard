@@ -1,6 +1,6 @@
 /* Index formulas of the crop section (js/crop/indices.js), each against a value worked out by hand.
  * check() is plain JavaScript so it also runs in a browser where Node is not installed. */
-import { INDICES, SIMPLE, defaultIndex, indexById, indexQuery, ref } from "../js/crop/indices.js";
+import { GROUPS, INDICES, SIMPLE, defaultIndex, indexById, indexQuery, ref } from "../js/crop/indices.js";
 
 export function check() {
   const out = [];
@@ -25,6 +25,12 @@ export function check() {
   near("NDRE uses B8A and B05", indexById("ndre").compute({ B8A: 0.45, B05: 0.15 }), 0.5, 1e-9);
   near("NDMI uses B8A and B11", indexById("ndmi").compute({ B8A: 0.4, B11: 0.2 }), 1 / 3, 1e-9);
   near("MNDWI uses B03 and B11", indexById("mndwi").compute({ B03: 0.1, B11: 0.3 }), -0.5, 1e-9);
+  // MCARI on Sentinel-2 (SNAP, Index DataBase): [(B5 − B4) − 0.2 (B5 − B3)] · (B5 / B4)
+  near("MCARI", indexById("mcari").compute({ B05: 0.2, B04: 0.1, B03: 0.08 }), ((0.2 - 0.1) - 0.2 * (0.2 - 0.08)) * (0.2 / 0.1), 1e-9);
+  near("RECI is NIR over red edge, minus 1", indexById("reci").compute({ B08: 0.4, B05: 0.1 }), 3, 1e-9);
+  yes("vegetation and moisture groups as the farm apps show them", GROUPS.veg.includes("ndvi") && GROUPS.veg.includes("mcari") && GROUPS.veg.includes("reci") &&
+    GROUPS.moist.join() === "ndmi,ndwi,mndwi" && INDICES.every((ix) => GROUPS.veg.includes(ix.id) || GROUPS.moist.includes(ix.id)));
+  yes("no PRI: Sentinel-2 has no 531 nm band", indexById("pri") === undefined);
   yes("zero denominator gives NaN", Number.isNaN(indexById("ndvi").compute({ B08: 0, B04: 0 })));
 
   // the expression sent to the data API computes the same number as compute()

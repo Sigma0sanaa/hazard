@@ -77,3 +77,51 @@ export function makeFrozenOn(field, now = Date.now(), fetchFn = fetch) {
     return f ?? COLD_MONTHS.has(Number(date.slice(5, 7)));
   };
 }
+
+/* ------------------------------------------------------------------ the weather window */
+const HOURLY7 = "temperature_2m,precipitation,wind_speed_10m,wind_direction_10m,cloud_cover,relative_humidity_2m,dew_point_2m";
+const DAILY7 = "weather_code,temperature_2m_min,temperature_2m_max,precipitation_sum,wind_speed_10m_max,wind_direction_10m_dominant,cloud_cover_mean,relative_humidity_2m_mean,dew_point_2m_mean";
+
+/** Request of the weather window: 7 days, hourly and daily, wind in m/s. */
+export function forecastUrl(p) {
+  const q = new URLSearchParams({ ...pt(p), forecast_days: "7", hourly: HOURLY7, daily: DAILY7, wind_speed_unit: "ms", timezone: TZ });
+  return `${API.forecast}?${q}`;
+}
+
+/** The hour of `ms` in Ulaanbaatar, as Open-Meteo writes it: "YYYY-MM-DDTHH:00". */
+export function localHour(ms) {
+  const f = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" }).formatToParts(new Date(ms));
+  const g = (k) => f.find((x) => x.type === k).value;
+  return `${g("year")}-${g("month")}-${g("day")}T${g("hour")}:00`;
+}
+
+/** WMO weather code (Open-Meteo) to a group with a sign. */
+export function wmo(code) {
+  if (code === 0) return { key: "clear", sign: "☀" };
+  if (code >= 1 && code <= 3) return { key: "partly", sign: "⛅" };
+  if (code === 45 || code === 48) return { key: "fog", sign: "🌫" };
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return { key: "rain", sign: "🌧" };
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return { key: "snow", sign: "❄" };
+  if (code >= 95 && code <= 99) return { key: "storm", sign: "⛈" };
+  return { key: "unknown", sign: "·" };
+}
+
+/** Now, the next 24 hours and the days of the forecast, from the answer of forecastUrl. */
+export function nowAndWeek(j, hour) {
+  const h = j.hourly, k0 = Math.max(0, h.time.indexOf(hour));
+  const row = (k) => ({ time: h.time[k], temp: h.temperature_2m[k], rain: h.precipitation[k], wind: { speed: h.wind_speed_10m[k], from: h.wind_direction_10m[k] }, cloud: h.cloud_cover[k], humidity: h.relative_humidity_2m[k], dew: h.dew_point_2m[k] });
+  const hours = [];
+  for (let k = k0; k < Math.min(h.time.length, k0 + 24); k++) hours.push(row(k));
+  const d = j.daily;
+  const days = d.time.map((date, k) => ({ date, code: d.weather_code[k], tmin: d.temperature_2m_min[k], tmax: d.temperature_2m_max[k], rain: d.precipitation_sum[k],
+    wind: d.wind_speed_10m_max[k], from: d.wind_direction_10m_dominant[k], cloud: d.cloud_cover_mean[k], humidity: d.relative_humidity_2m_mean[k], dew: d.dew_point_2m_mean[k] }));
+  return { now: { ...row(k0), rain24: sum(hours.map((r) => r.rain)) }, hours, days };
+}
+
+/** The weather window's data for a field. */
+export async function fieldForecast(field, now = Date.now(), fetchFn = fetch) {
+  const r = await fetchFn(forecastUrl(centre(field)));
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`Open-Meteo ${r.status}${j.reason ? ": " + j.reason : ""}`);
+  return nowAndWeek(j, localHour(now));
+}

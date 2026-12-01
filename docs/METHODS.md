@@ -494,3 +494,35 @@ Design: `docs/superpowers/specs/2026-12-01-crop-fields-design.md`; research: `re
   volume), a general table, not measured in Mongolia.
 * **3D** (`js/crop/field3d.js`). The field's index on Copernicus DEM GLO-30 at 30 m, the clearest Sentinel-2 colour
   picture of the pass ±3/+4 days around it, 20 % margin. A view, not a model.
+
+### Crops: layers after OneSoil (2026-12-01)
+
+The owner asked for the layers of OneSoil's field menu (screenshots of 2026-12-01). What each is here, and where it differs:
+
+* **Menu.** Vegetation: NDVI, NDRE, MSAVI2, RECI, MCARI and the expert indices; Moisture: NDMI, NDWI, MNDWI and SMI;
+  other layers: satellite image, productivity map, soil brightness, elevation. Coloring: "Standard" (the index's own range)
+  or "Contrasted" (around the field median; OneSoil describes its contrasted view as the same picture with the
+  differences exaggerated).
+* **RECI** = B8/B5 − 1 (Gitelson et al. 2005). **MCARI** = [(B5 − B4) − 0.2 (B5 − B3)] · (B5/B4), the Sentinel-2 form of
+  ESA SNAP and the Index DataBase (Daughtry et al. 2000). SNAP's help text once printed a minus for the division; its
+  forum confirmed the code divides.
+* **PRI is not offered.** PRI = (R531 − R570)/(R531 + R570) needs 531 nm; Sentinel-2's nearest band, B3, is centred at
+  560 nm, so a Sentinel-2 "PRI" would be another index under its name.
+* **SMI.** OneSoil does not publish its formula. Here SMI is the radar relative wetness (Wetness tab), which has the form
+  of soil moisture indices that place an observation between a dry and a wet reference.
+* **Satellite image.** Sentinel-2 true colour ("visual" asset), 10 m, the latest clear pass.
+* **Elevation.** Copernicus DEM GLO-30 at 30 m on the field, coloured within the field's own range.
+* **Soil brightness.** Median of (B2 + B3 + B4)/3 reflectance over the latest clear passes when the field mean NDVI was
+  below 0.2, up to 6 passes from the last 3 seasons, 20 m; coloured within the field. Darker usually means more humus; it
+  is not calibrated to soil organic matter.
+* **Productivity map** (`js/crop/layers.js`). For each season since 2017: the clear pass of highest field NDVI, at 20 m.
+  Each pixel relative to that year's field median, averaged over the years, split into thirds of the field (low,
+  medium, high). Stability = share of years the pixel fell in the same third of that year. At least 2 seasons. OneSoil
+  says it uses images at the stage when NDVI follows yield best and zones stable over seasons, but publishes no formula;
+  this is our reading, not their algorithm, and it has not been checked against yield maps in Mongolia.
+* **Soil sampling points.** The number asked (1–60), shared among the zones by area with at least one per zone (largest
+  remainder), placed by farthest-point sampling starting deepest inside each zone (chamfer distance to the zone edge).
+  Downloadable as GeoJSON.
+* **Weather window.** Open-Meteo forecast at the field centre: now and the next 24 hours (temperature, precipitation,
+  wind, cloud cover, humidity, dew point), and 7 days (WMO weather code, min/max temperature, precipitation, maximum wind
+  and dominant direction, mean cloud cover, humidity and dew point), in Ulaanbaatar time.
