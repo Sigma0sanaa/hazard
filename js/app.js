@@ -14,6 +14,7 @@ import { initDownloads } from "./downloads.js";
 import { createRiskLayer } from "./riskmap.js";
 import { initRectDraw } from "./rectdraw.js";
 import { createCropPanel } from "./crop/panel.js";
+import { openField3d } from "./crop/field3d.js";
 import { addDays, initDateBar } from "./datebar.js";
 import { boxCells, cellsLevel } from "./stats.js";
 import { chanceScale, dayReport, highDaySeries, longReport, monthSeries } from "./area.js";
@@ -769,7 +770,8 @@ async function boot() {
   initMap();
   state.rect = initRectDraw(state.map, { onDone: onBox, onMode: renderRail, isBlocked: () => $("dlg").open });
   state.viewer = createViewer({ t });
-  state.cropPanel = createCropPanel({ map: state.map, root: $("crop-app"), getLang: () => state.lang, busy });
+  state.cropPanel = createCropPanel({ map: state.map, root: $("crop-app"), getLang: () => state.lang, busy,
+    open3d: (f, pass, id) => openField3d(f, pass, id, { lang: state.lang }) });
   // a finished check is shown alone: the nationwide layer would cover it, and the switch brings it back
   const resultReady = () => {
     state.downloads?.refresh();
