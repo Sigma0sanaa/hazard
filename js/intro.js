@@ -1,22 +1,26 @@
 /* The opening of the site: the S·A mark with its satellite comes from right before the eyes, draws itself while it moves away and
- * settles, small, at the centre of Mongolia on the map, while the country's border draws itself where the map shows it; then the
- * dark veil lifts onto the map. About 2.6 s, once per visit (per tab), and a click or a key skips it.
+ * settles, small, at the middle of Mongolia where the map will show it, while the country's border draws itself in its place on
+ * the map; then the dark veil lifts onto the map.
  *
- * The veil itself is in index.html, so nothing flashes before it; css/app.css lifts it on its own after a few seconds if this
- * script never runs (a failed load), and hides it at once on a second visit or a reload in the same tab. */
+ * It runs on its own, at the first paint: index.html loads this module (async, before Leaflet) with only three small modules
+ * beside it, so it does not wait for the app's ~40 scripts, which take seconds on a phone. It works out the map's first view
+ * itself (firstView: the same fit as the app's fitMongolia with Leaflet). The veil stays, with the finished mark, until the app
+ * says the map is there (introMapReady) or MAX_WAIT_MS has passed, and at least SHOW_MS. A click or a key skips it.
+ * css/app.css lifts the veil alone after 8 s if this module never runs. */
 import { drawingMark } from "./logo.js";
-import { INTRO_CENTER } from "./config.js";
+import { INTRO_CENTER, MAP_MAX_BOUNDS, MONGOLIA_BBOX } from "./config.js";
+import { INTRO_RING } from "./intro_outline.js";
 
-export const INTRO_KEY = "hw.intro";
-const RUN_MS = 2650; // the whole opening, as css/app.css times it
-const CALM_MS = 1400; // the same with reduced motion: the mark and the border stand still, then fade
-const BORDER_LATE_MS = 900; // a border that arrives later than this is not drawn: it could not finish before the veil lifts
+const SHOW_MS = 2000; // the mark has settled and the border is drawn
+const CALM_MS = 700; // the same with reduced motion: the mark and the border stand still
+const MAX_WAIT_MS = 4500; // after this the veil lifts even if the map is not there yet (slow phone, failed script)
+const LIFT_MS = 600; // the veil fading out (css/app.css)
 
-const toMerc = ([lon, lat]) => { const r = (lat * Math.PI) / 180; return [(lon + 180) / 360, (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2]; };
+const toMerc = (lon, lat) => { const r = (lat * Math.PI) / 180; return [(lon + 180) / 360, (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2]; };
 
 /** Area centroid of a ring ([lon, lat] points) in Web Mercator, as [lat, lon]: where the country's middle falls on the map at any zoom. */
 export function mercatorCentroid(ring) {
-  const p = ring.map(toMerc);
+  const p = ring.map(([lon, lat]) => toMerc(lon, lat));
   let a = 0, x = 0, y = 0;
   for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
     const c = p[j][0] * p[i][1] - p[i][0] * p[j][1];
@@ -26,84 +30,85 @@ export function mercatorCentroid(ring) {
   return [(Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI, x * 360 - 180];
 }
 
-/** The outer rings of a GeoJSON (FeatureCollection, Feature or geometry) of polygons. */
-export function outerRings(gj) {
-  const geoms = (gj?.features ?? [gj]).map((f) => f?.geometry ?? f).filter(Boolean);
-  return geoms.flatMap((g) => (g.type === "Polygon" ? [g.coordinates[0]] : g.type === "MultiPolygon" ? g.coordinates.map((p) => p[0]) : []));
-}
-
-/** Whether the opening plays: not seen in this tab yet, a visible page, a map with a real size. */
-export function shouldPlay({ seen, hidden, size }) {
-  return !seen && !hidden && size.x >= 160 && size.y >= 200;
-}
-
-function seenBefore() {
-  try { return sessionStorage.getItem(INTRO_KEY) === "1"; } catch { return false; }
-}
-function markSeen() {
-  try { sessionStorage.setItem(INTRO_KEY, "1"); } catch { /* private mode: the opening may come again, nothing else changes */ }
+/** Room kept around the country at the first view: the menu on the left of a wide screen, the day picker below. Used by the app too. */
+export function firstViewPadding(width) {
+  const wide = width > 1000;
+  return { tl: [wide ? 270 : 10, 70], br: [wide ? 70 : 10, 110] };
 }
 
 /**
- * Plays the opening over `map` (Leaflet, already fitted to Mongolia) and removes the veil when it ends.
- * `outline` is a promise of the country's GeoJSON; the border is drawn when it arrives (if it arrives in time).
+ * The map's first view on a `width` × `height` screen, as Leaflet's fitBounds makes it (zoomSnap 0.25 rounded down, minZoom 4,
+ * the country's box centred in the room the paddings leave). `at(lat, lon)` gives the point on the screen.
  */
-export function startIntro({ map, outline, root = document.getElementById("intro") }) {
-  if (!root) return;
-  const done = () => root.remove();
-  if (!shouldPlay({ seen: seenBefore(), hidden: document.hidden, size: map.getSize() })) { done(); return; }
-  markSeen();
+export function firstView(width, height) {
+  const [s, w, n, e] = MONGOLIA_BBOX;
+  const { tl, br } = firstViewPadding(width);
+  const [x0, y0] = toMerc(w, n), [x1, y1] = toMerc(e, s);
+  const fit = Math.min((width - tl[0] - br[0]) / ((x1 - x0) * 256), (height - tl[1] - br[1]) / ((y1 - y0) * 256));
+  const zoom = Math.max(4, Math.floor(Math.round(Math.log2(fit) / 0.0025) * 0.0025 / 0.25) * 0.25);
+  const k = 256 * 2 ** zoom;
+  // the map's centre in world pixels: the box's centre moved by half the difference of the paddings
+  let mx = ((x0 + x1) / 2) * k + (br[0] - tl[0]) / 2, my = ((y0 + y1) / 2) * k + (br[1] - tl[1]) / 2;
+  // then kept inside the map's maxBounds, as Leaflet's _limitCenter does (on a phone, at minZoom, it moves the view)
+  const [[bs, bw], [bn, be]] = MAP_MAX_BOUNDS;
+  const lo = toMerc(bw, bn).map((v) => v * k), hi = toMerc(be, bs).map((v) => v * k);
+  const half = [width / 2, height / 2];
+  const rebound = (l, r) => (l + r > 0 ? Math.round(l - r) / 2 : Math.max(0, Math.ceil(l)) - Math.max(0, Math.floor(r)));
+  const dx = rebound(lo[0] - (mx - half[0]), -(hi[0] - (mx + half[0])));
+  const dy = rebound(lo[1] - (my - half[1]), -(hi[1] - (my + half[1])));
+  if (Math.abs(dx) > 1 || Math.abs(dy) > 1) { mx += dx; my += dy; }
+  return { zoom, at: (lat, lon) => { const [x, y] = toMerc(lon, lat); return [x * k - mx + half[0], y * k - my + half[1]]; } };
+}
 
-  const t0 = performance.now();
-  const box = map.getContainer().getBoundingClientRect();
-  const at = (lat, lon) => { const p = map.latLngToContainerPoint([lat, lon]); return [p.x + box.left, p.y + box.top]; };
+let mapReady = () => {};
+const mapThere = new Promise((res) => { mapReady = res; });
+/** Called by the app once the map is on the page: the veil may lift. */
+export function introMapReady() { mapReady(); }
+
+function start(root) {
   const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
   const veil = document.createElement("div");
   veil.className = "intro-veil";
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "intro-border");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("pathLength", "1");
+  svg.append(path);
   const mark = document.createElement("div");
   mark.className = "intro-mark";
-  const [cx, cy] = at(...INTRO_CENTER);
-  Object.assign(mark.style, { left: `${cx}px`, top: `${cy}px` });
   mark.append(drawingMark());
-  root.replaceChildren(veil, mark);
-  root.classList.add("play");
 
-  let ended = false;
-  const end = () => {
-    if (ended) return;
-    ended = true;
-    clearTimeout(timer);
-    removeEventListener("keydown", skip, true);
-    removeEventListener("resize", skip);
-    done();
+  // the mark and the border follow the window (a phone turned, the address bar folding away)
+  const place = () => {
+    const v = firstView(document.documentElement.clientWidth || innerWidth, document.documentElement.clientHeight || innerHeight);
+    const [x, y] = v.at(...INTRO_CENTER);
+    Object.assign(mark.style, { left: `${x}px`, top: `${y}px` });
+    path.setAttribute("d", "M" + INTRO_RING.map(([lon, lat]) => v.at(lat, lon).map((c) => c.toFixed(1)).join(" ")).join("L") + "Z");
   };
-  // skipping fades the whole veil out quickly; the map is already there underneath
-  function skip() {
-    if (ended || root.classList.contains("skip")) return;
-    root.classList.add("skip");
-    clearTimeout(timer);
-    timer = setTimeout(end, 260);
-  }
-  let timer = setTimeout(end, calm ? CALM_MS : RUN_MS);
+  place();
+  root.replaceChildren(veil, svg, mark);
+  root.classList.add("play");
+  addEventListener("resize", place);
+
+  let gone = false;
+  const lift = (fast) => {
+    if (gone) return;
+    gone = true;
+    root.classList.add(fast ? "skip" : "lift");
+    removeEventListener("keydown", skip, true);
+    setTimeout(() => { removeEventListener("resize", place); root.remove(); }, fast ? 260 : LIFT_MS + 50);
+  };
+  function skip() { lift(true); }
   root.addEventListener("pointerdown", skip);
   addEventListener("keydown", skip, true);
-  addEventListener("resize", skip); // the border and the mark are placed for this window size
 
-  Promise.resolve(outline).then((gj) => {
-    const late = performance.now() - t0;
-    const rings = outerRings(gj);
-    if (ended || !rings.length || late > BORDER_LATE_MS) return;
-    const d = rings.map((r) => "M" + r.map(([lon, lat]) => at(lat, lon).map((v) => v.toFixed(1)).join(" ")).join("L") + "Z").join("");
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", "intro-border");
-    svg.setAttribute("aria-hidden", "true");
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", d);
-    path.setAttribute("pathLength", "1");
-    // the border finishes when the mark does, however late it began
-    path.style.animationDuration = `${Math.max(0.6, 1.6 - late / 1000).toFixed(2)}s`;
-    svg.append(path);
-    veil.after(svg);
-  }).catch(() => { /* no border: the mark plays alone */ });
+  const shown = new Promise((res) => setTimeout(res, calm ? CALM_MS : SHOW_MS));
+  const waited = new Promise((res) => setTimeout(res, MAX_WAIT_MS));
+  Promise.race([Promise.all([shown, mapThere]), waited]).then(() => lift(false));
+}
+
+if (typeof document !== "undefined") {
+  const root = document.getElementById("intro");
+  if (root) { try { start(root); } catch (e) { console.error(e); root.remove(); } }
 }
