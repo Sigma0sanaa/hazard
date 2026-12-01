@@ -432,3 +432,65 @@ comparison has not been run and no number is given here. The original published 
 (fire AUC 0.900 [0.880–0.911], susceptibility alone 0.883, FWI alone 0.668; dust AUC 0.687 [0.623–0.721],
 CSI 0.061, wind alone 0.631). The code was run end to end only on a small synthetic grid, which checks that it works,
 not what it gives over Mongolia.
+
+## Crops: a farmer's fields (2026-12-01)
+
+Design: `docs/superpowers/specs/2026-12-01-crop-fields-design.md`; research: `reports/Тариалангийн талбайн хиймэл дагуулын хяналт.md`,
+`reports/Тариалангийн хөрсний зургийн код.md`. Code: `js/crop/`. Everything runs in the browser; a field's shape stays in it
+(IndexedDB, `js/crop/store.js`); only the field's box goes to the Planetary Computer and its centre to Open-Meteo.
+
+* **Fields.** Drawn corner by corner, or started from the phone's position (the reading is awaited until it is 30 m or
+  better), or read from GeoJSON/KML (WGS84 only; holes dropped; each part of a MultiPolygon a field). At most 100 km²
+  (10 000 ha) and inside 41–53° N, 87–120° E. Fields move between devices as a GeoJSON file until the login step.
+* **Images.** Sentinel-2 L2A from 1 April to 31 October of the season (January to March show the last season). A pass is
+  "clear" when ≥ 80 % of the field's pixels are not scene class 0, 3, 8, 9, 10 or 11, judged on a 60 m grid inside the
+  field, not by the tile's cloud cover. Since processing baseline 04.00 every band carries +1000 (BOA_ADD_OFFSET):
+  reflectance = (DN − 1000)/10000 when `s2:processing_baseline` ≥ 4, decided per scene, not by date. Left in, a true NDVI
+  of 0.714 reads about 0.53 on a typical pixel.
+* **Indices** (`js/crop/indices.js`; each formula is one function used both for the data API's expression and for the
+  tests, so they cannot differ):
+
+  | Shown as | Index | Formula | Pixel | Source |
+  |---|---|---|---|---|
+  | Vegetation (early season) | MSAVI2 | ½[2·B8 + 1 − √((2·B8 + 1)² − 8(B8 − B4))] | 10 m | Qi et al. 1994 |
+  | Greenness | NDVI | (B8 − B4)/(B8 + B4) | 10 m | Rouse et al. 1974 |
+  | Chlorophyll | NDRE | (B8A − B5)/(B8A + B5) | 20 m | Barnes et al. 2000 |
+  | Plant water | NDMI | (B8A − B11)/(B8A + B11) | 20 m | Gao 1996; Wilson & Sader 2002 |
+  | Standing water | MNDWI | (B3 − B11)/(B3 + B11) | 20 m | Xu 2006 |
+
+  The first layer is MSAVI2 for 45 days after sowing (soil still shows: Huete 1988), NDRE after; without a sowing date
+  MSAVI2 until 20 June. "Expert indices": EVI (Huete 2002), SAVI L = 0.5, GNDVI, CIgreen, CIred-edge (B7/B5 − 1), MTCI,
+  ARVI2, RBNDVI, NBR, NDWI (McFeeters).
+* **Lecture list "LANDSAT 8 Индекс"** (Болорчулуун, NUM, Remote sensing 2, lecture 8), checked against the original papers
+  and the Index DataBase. Kept with corrections: ARVI2 = −0.18 + 1.17·NDVI (slide 9 prints 0.17; slide 4 has 1.17; it is a
+  linear rescale of NDVI, not Kaufman & Tanré's ARVI); RBNDVI divides by NIR **+** (Red + Blue) (Wang et al. 2007; the
+  slide's NIR − (Red + Blue) makes it always 1). Left out: Carbonate (the slide's TIRS2/TIRS2 is always 1; the original is
+  ASTER band 13/14, thermal, which Sentinel-2 has no band for) and every other thermal index; LWCI (the slide's form is
+  always −1; the original needs a full-turgor reference that a field does not have); the Tasselled Cap (the slide's
+  coefficients are Crist & Cicone 1984 for Landsat TM, with "CIRRUS" for SWIR-1 and wetness −0.7712 for −0.7112; the
+  Sentinel-2 set of Shi & Xu 2019 was not checked against the paper); indices needing a soil line or other site
+  constants (PVI, WDVI, TSAVI, ATSAVI, IVI), ARVI's γ, RSR's MIR max/min; the geology and fire tables. Rows 44–52 of the
+  slides are shifted by one (DVI = NIR − Red, not SWIR1).
+* **Field view.** The index of the latest clear pass at its pixels inside the field; colours either over the index's own
+  range ("absolute", comparable between fields and dates) or around the field's median ±max(|p90 − median|,
+  |median − p10|) ("relative", the weaker and stronger parts of the field); mean, median, 10th–90th percentile; change
+  since the previous clear pass; the season curve of the field mean (20 m pixels, each clear pass once, kept in the
+  browser), with earlier years from 2017 in grey on request. No word judgements ("drought", "poor"): thresholds per crop
+  and stage with a checked source were not found. A field marked fallow this year says low values are normal.
+* **Radar wetness** (`js/crop/radar.js`). Sentinel-1 RTC VV in dB, 20 m, the orbit of the latest look, past 12 months;
+  each pixel's latest look placed between its own 5th (0 %) and 95th (100 %) percentile (change detection, Wagner et al.
+  1999). Frozen or snow-covered days (Open-Meteo mean 0–7 cm soil temperature ≤ 0 °C, or snow depth > 0; when the service
+  fails, November to March) are left out of the history, and no wetness is shown when the latest look falls on one.
+  Fewer than 3 history looks: none. It is the top ~5 cm relative to the pixel itself, not soil moisture; independent tests
+  of such methods give 0.05–0.09 m³/m³.
+* **Weather** (`js/crop/weather.js`). Open-Meteo forecast API at the field's centre: rain of the 7 and 30 days before
+  today (a missing day leaves the sum empty), rain and highest temperature of the next 3 days, model topsoil moisture.
+* **Soil** (`js/crop/soil.js`, `pipeline/build_soil.py`). The cropland soil map of 2014–2015 (11 821 polygons, 1 001 841 ha
+  from the geometry; `Area_ha` is wrong in five parts and is not used), simplified at 20 m (11 447 polygons kept), names
+  repaired per `Sub_id` ("?" for "ү"/"ө" in 3 399 rows). Texture codes read from the old indices beside them, no legend
+  found: 63 heavy loam, 64 light loam, 65 medium loam, 66 sandy loam, 67 probably sand. Erosion degrees (Wind_deg 10xx,
+  Wat_deg 11xx) are filled in for 4.8 % of the map, so 00 shows as "not recorded". Water plants can use in the top 20 cm =
+  wetness × plant-available water of the texture (Saxton & Rawls 2006 class means: sand 5, sandy loam 10, loams 14 % by
+  volume), a general table, not measured in Mongolia.
+* **3D** (`js/crop/field3d.js`). The field's index on Copernicus DEM GLO-30 at 30 m, the clearest Sentinel-2 colour
+  picture of the pass ±3/+4 days around it, 20 % margin. A view, not a model.

@@ -16,6 +16,8 @@
 | Microsoft Planetary Computer STAC and data API, Sentinel-2 L2A | summer NDVI and SCL of the mine dust and vegetation box (and the detailed checks) | Copernicus Sentinel data, free and open; Planetary Computer API free without a key | Read in the browser; the box was checked headless with stubbed responses only |
 | Open-Meteo archive API (`archive-api.open-meteo.com`), ERA5 | hourly wind, precipitation and soil moisture (0–7 cm) at the mine from 15 May: the emission episodes of the vegetation box; the wind of a chosen hour | Open-Meteo.com, CC BY 4.0; contains modified Copernicus Climate Change Service information | Read in the browser |
 | Global Energy Monitor, Global Coal Mine Tracker (gem.wiki) | positions of the coal mines of the vegetation box (Nalaikh from Wikipedia) | CC BY-NC-SA | Read on gem.wiki, 2026-11-12 |
+| Cropland soil map `Tarialan.shp` (2014–2015, UTM 48N; most likely compiled for the land agency ALAGaC/ГЗБГЗЗГ, no metadata credit) | soil name, texture and erosion degree of a field in the crop section (`data/soil.geojson.gz`, `pipeline/build_soil.py`) | The project owner confirmed the right to publish it on 2026-12-01; no published licence was found | Codes decoded from the data itself (`reports/Тариалангийн хөрсний зургийн код.md`); texture and erosion meanings are inferences |
+| Microsoft Planetary Computer, Sentinel-1 RTC and Sentinel-2 L2A for the crop section | field indices, clear-pass choice (SCL), radar wetness | Copernicus Sentinel data, free and open | Checked in a real browser on 2026-12-01 (Selenge test field) |
 
 ## GIBS layers
 
@@ -37,6 +39,9 @@ Layer ids, tile matrix sets and formats below were **read from GIBS's own WMTS G
 Layers publish with different delays; the page uses the selected UTC date (default: yesterday). Sparse layers answer 404 for tiles without data, which shows as empty tiles, not an error.
 
 ## Conflicts between sources
+
+- **Sentinel-2 offset rule.** The Planetary Computer's example notebook removes the 1000 offset by date (from 2022-01-25); the Copernicus Data Space forum says the processing baseline decides, since reprocessed archive scenes carry it too. **Governs: the baseline** (`s2:processing_baseline` ≥ 4), used throughout the site.
+- **Open-Meteo past days.** The crop section reads up to 92 past days from the forecast API and older days from the ERA5 archive; the archive answered "daily request limit exceeded" once during development, so the frozen-ground test falls back to November–March.
 
 - **GIBS default date.** One GIBS documentation page says a request without a time returns the layer's `<Default>` date; another says it returns the current UTC date, with many empty tiles. **Governs: neither.** The app always sends an explicit date.
 - **Open-Meteo air quality resolution.** Documentation lists an 11 km European model and a 45 km global model, not coupled. Mongolia is outside the European domain, so the 0.4° global model applies.
