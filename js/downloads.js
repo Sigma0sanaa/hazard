@@ -377,8 +377,13 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
     if (hasSeries(c)) jobs.push(asSeriesCsv);
     if (c.plume) jobs.push(asPlumeTif, asWindCsv);
     const files = [];
-    for (const job of jobs) for (const f of (await job(c)).files) if (!files.some((x) => x.name === f.name)) files.push(f);
-    return { base: `${fileBase(c)}_all`, files };
+    let shown; // the README credits a static base if any file of the bundle was drawn on it
+    for (const job of jobs) {
+      const r = await job(c);
+      if (r.shown && !shown?.static) shown = r.shown;
+      for (const f of r.files) if (!files.some((x) => x.name === f.name)) files.push(f);
+    }
+    return { base: `${fileBase(c)}_all`, files, shown };
   }
 
   /* ---------------------------------------------------------------- menu */
