@@ -104,7 +104,7 @@ function renderMenus() {
       el("button", { class: "info", type: "button", title: `${t(h)}: ${t("method_of")}`, "aria-label": `${t(h)}: ${t("method_of")}`, text: "i", onclick: () => showMethods(h) }))),
     el("span", { class: "hz-sep", "aria-hidden": "true" }),
     el("div", { class: "hz" + (state.crop ? " on" : "") },
-      el("button", { class: "pick", type: "button", "aria-pressed": String(Boolean(state.crop)), onclick: toggleCrop }, mark("crop"), el("span", { text: t("hz_crop") }))),
+      el("button", { class: "pick", type: "button", "aria-pressed": String(Boolean(state.crop)), onclick: () => (state.crop ? toggleCrop() : gate("crop", toggleCrop)) }, mark("crop"), el("span", { text: t("hz_crop") }))),
     ...SOON.map((h) => el("div", { class: "hz soon" },
       el("button", { class: "pick", type: "button", title: t("soon"), onclick: () => gate(h, () => showSoon(h)) }, mark(h), el("span", { text: t("hz_" + h) })))));
   $("modes").replaceChildren(...["zones", "soums"].map((m) => el("div", { class: "item" + (state.mode === m ? " on" : "") },
