@@ -34,6 +34,21 @@ export const MONGOLIA_BBOX = [41.5, 87.5, 52.3, 120.0];
 export const INTRO_CENTER = [46.971, 103.034];
 /** How far the map may be moved ([[south, west], [north, east]]); the opening keeps its first view inside it as the map does. */
 export const MAP_MAX_BOUNDS = [[30, 65], [62, 145]];
+/** Deepest zoom of the map: the nationwide views stop at 12 (the daily GIBS images are 250 m to 1 km, finer zoom shows
+ * nothing new); the crop section goes to 18, where a field's corners can be placed to a few metres. */
+export const MAP_MAX_ZOOM = { hazard: 12, crop: 18 };
+/**
+ * Sharp background of the crop section: the Sentinel-2 cloudless mosaic of EOX at 10 m, shown from zoom 10 on (the
+ * daily 250 m image stays below that) so a field can be drawn where the daily image is only a blur. Its native levels
+ * go to 14 in EPSG:3857 (EOX's layer list); deeper zooms enlarge level 14. The 2018 and later mosaics are licensed
+ * CC BY-NC-SA 4.0 (non-commercial use, attribution required); the 2016 one is CC BY 4.0. A failed tile leaves the
+ * daily image underneath visible.
+ */
+export const DETAIL_BASE = {
+  url: "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg",
+  minZoom: 10, maxNativeZoom: 14,
+  attribution: '<a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2024)',
+};
 
 /** The Earth Engine App that maps a flood inside a drawn area at 10-30 m (gee_app/flood_aoi.js, published from the Code Editor). */
 export const FLOOD_APP_URL = "https://temp-support-478105.projects.earthengine.app/view/flood-aoi";

@@ -110,7 +110,7 @@ export async function lastDay(def, date, back = def.period ? 20 : 10) {
 
 /** Leaflet layer for a GIBS definition and a UTC date. Needs the global `L`. */
 export function makeLayer(L, def, date) {
-  const common = { opacity: def.opacity ?? (def.kind === "base" ? 1 : 0.8), zIndex: def.kind === "base" ? 1 : 5, maxZoom: 12, attribution: "Imagery: NASA GIBS/ESDIS" };
+  const common = { opacity: def.opacity ?? (def.kind === "base" ? 1 : 0.8), zIndex: def.kind === "base" ? 1 : 5, maxZoom: 18, attribution: "Imagery: NASA GIBS/ESDIS" }; // enlarged past its own levels when the crop section zooms in
   if (def.type === "wms") {
     return L.tileLayer.wms(GIBS.wms, { ...common, layers: def.id, format: "image/png", transparent: true, version: "1.1.1", styles: "", TIME: date });
   }

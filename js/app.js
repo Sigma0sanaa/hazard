@@ -1,7 +1,7 @@
 /* Mongolia hazard watch: the map screen. No framework, no build step.
  * Risk zones come from data/gee (written by the Earth Engine pipeline). When a date or the whole dataset is missing,
  * the screen says so and shows no colour: this page never fills a gap with a made-up value. */
-import { CLASSES, DUST_APP_URL, FIRE_APP_URL, FLOOD_APP_URL, GIBS, MAP_MAX_BOUNDS, MONGOLIA_BBOX, PALETTES, classesFor } from "./config.js";
+import { CLASSES, DETAIL_BASE, DUST_APP_URL, FIRE_APP_URL, FLOOD_APP_URL, GIBS, MAP_MAX_BOUNDS, MAP_MAX_ZOOM, MONGOLIA_BBOX, PALETTES, classesFor } from "./config.js";
 import { SOURCES } from "./sources.js";
 import { T } from "./i18n.js";
 import { U } from "./ui_text.js";
@@ -569,6 +569,10 @@ async function toggleCrop() {
   if (state.hazard) await setHazard(null);
   state.crop = true;
   document.body.classList.add("crop");
+  // fields are drawn on a sharp 10 m background and may be zoomed in to a few metres
+  state.detailBase ??= window.L.tileLayer(DETAIL_BASE.url, { minZoom: DETAIL_BASE.minZoom, maxNativeZoom: DETAIL_BASE.maxNativeZoom, maxZoom: MAP_MAX_ZOOM.crop, zIndex: 2, attribution: DETAIL_BASE.attribution });
+  state.detailBase.addTo(state.map);
+  state.map.setMaxZoom(MAP_MAX_ZOOM.crop);
   $("crop-app").hidden = false;
   setSide(true);
   renderScreen();
@@ -579,6 +583,8 @@ function leaveCrop() {
   if (!state.crop) return;
   state.crop = false;
   document.body.classList.remove("crop");
+  state.detailBase?.remove();
+  state.map.setMaxZoom(MAP_MAX_ZOOM.hazard); // zooms back out if the field was closer than that
   $("crop-app").hidden = true;
   state.cropPanel.close();
   renderScreen();
@@ -781,7 +787,7 @@ function fitMongolia() {
 }
 
 function initMap() {
-  state.map = window.L.map("map", { minZoom: 4, maxBounds: MAP_MAX_BOUNDS, zoomSnap: 0.25, zoomControl: false });
+  state.map = window.L.map("map", { minZoom: 4, maxZoom: MAP_MAX_ZOOM.hazard, maxBounds: MAP_MAX_BOUNDS, zoomSnap: 0.25, zoomControl: false });
   fitMongolia();
   state.map.attributionControl.setPrefix(t("copyright")); // the author, always visible at the bottom right of the map
   state.map.on("mousemove", (e) => {

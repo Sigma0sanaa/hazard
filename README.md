@@ -16,7 +16,7 @@
 
 | What is real satellite data | What is a model |
 |---|---|
-| NASA GIBS imagery: MODIS Terra / Aqua true colour, MODIS Deep Blue dust aerosol, VIIRS/MODIS fire detections, flood extent, Landsat + Sentinel-2 surface water and HLS 30 m | Risk scores (Fire Weather Index, dust, flood) and the dust plume use weather and CAMS model data (Open-Meteo), not satellite pixels |
+| NASA GIBS imagery: MODIS Terra / Aqua true colour, MODIS Deep Blue dust aerosol, VIIRS/MODIS fire detections, flood extent, Landsat + Sentinel-2 surface water and HLS 30 m; in the crop section, from zoom 10 on, the EOX Sentinel-2 cloudless 2024 mosaic at 10 m (CC BY-NC-SA 4.0, non-commercial use, attribution on the map) to draw fields on | Risk scores (Fire Weather Index, dust, flood) and the dust plume use weather and CAMS model data (Open-Meteo), not satellite pixels |
 
 # Монгол орны гамшгийн эрсдэлийн хяналт · Mongolia hazard watch
 

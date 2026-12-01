@@ -5,7 +5,7 @@
 import { el, svg } from "../dom.js";
 import { makeGrid } from "../aoi/raster.js";
 import { CT, fill } from "./text.js";
-import { CROPS, checkRing, fieldBox, fieldHa, fromGeoJSON, fromKml, newField, toGeoJSON } from "./field.js";
+import { CROPS, FIELD, checkRing, fieldBox, fieldHa, fromGeoJSON, fromKml, newField, ringHa, toGeoJSON } from "./field.js";
 import { GROUPS, defaultIndex, indexById } from "./indices.js";
 import { createStore } from "./store.js";
 import { CLEAR_MIN, fieldStats, indexRaster, latestClear, mapLimit, seasonPasses, seasonSeries } from "./scenes.js";
@@ -41,7 +41,14 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   const dayEnd = () => Math.min(Date.now(), Date.parse(st.day + "T23:59:59Z"));
   const yearNow = () => seasonYear(st.day);
   const outlines = L.layerGroup(), overlay = L.layerGroup();
-  const draw = initPolyDraw(map, { onDone: (ring) => { st.ring = ring; st.view = "form"; render(); }, onCancel: () => { st.view = "list"; render(); } });
+  const draw = initPolyDraw(map, {
+    onDone: (ring) => { st.draw = null; st.ring = ring; st.view = "form"; render(); },
+    onCancel: () => { st.draw = null; overlay.clearLayers(); st.view = "list"; render(); },
+    // a change of mode (drawing -> mending) rebuilds the panel; a moved corner only rewrites the line under the help
+    onChange: (info) => { const turned = info.mode !== st.draw?.mode; st.draw = info; if (turned) render(); else drawStatus(); },
+    areaHa: ringHa, maxHa: FIELD.maxKm2 * 100,
+  });
+  let drawEls = null; // the status line and finish button of the drawing view, rewritten as the pointer moves
   const current = () => st.fields.find((f) => f.id === st.id) ?? null;
   const guard = createGuard(() => [st.id, st.tab, st.layer === "index" ? st.indexId : "x:" + st.layer, st.day, yearNow()]);
   const summaries = new Map(); // field id -> { ix, day, mean, date, delta, at } for the list, of the day it was made for
@@ -162,7 +169,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
       st.fields.length ? el("p", { class: "note small", text: t.mon_note }) : null,
       el("div", { class: "crop-row" },
         el("button", { type: "button", class: "btn", text: t.add_here, onclick: addHere }),
-        el("button", { type: "button", class: "btn", text: t.add_draw, onclick: () => { st.view = "draw"; st.msg = ""; render(); draw.start(); } })),
+        el("button", { type: "button", class: "btn", text: t.add_draw, onclick: () => { st.view = "draw"; st.msg = ""; st.draw = null; render(); draw.start(); } })),
       el("div", { class: "crop-row" },
         el("label", { class: "btn file" }, t.import, el("input", { type: "file", accept: ".geojson,.json,.kml", hidden: true, onchange: (e) => importFile(e.target.files[0]) })),
         el("button", { type: "button", class: "btn", text: t.export, disabled: !st.fields.length, onclick: exportFile })),
@@ -186,15 +193,49 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     draw.start();
   }
 
+  const haText = (ha) => Math.round(ha).toLocaleString("en-US").replace(/,/g, " ");
+  /** The line under the drawing help: corners and area as they stand, and what a tap would do now. */
+  function drawStatus() {
+    if (!drawEls || st.view !== "draw") return;
+    const t = T(), d = st.draw ?? { mode: "draw", corners: 0, ha: 0, big: false, snapped: false };
+    const text = d.mode === "edit" ? fill(d.big ? t.edit_big : t.edit_ok, { ha: haText(d.ha) })
+      : d.snapped ? t.draw_snap
+      : d.big ? fill(t.draw_big, { ha: haText(d.ha) })
+      : d.corners ? fill(t.draw_stat, { n: d.corners, ha: haText(d.ha) }) : "";
+    drawEls.status.textContent = text;
+    drawEls.status.className = "note crop-draw-stat" + (d.big ? " warn" : d.snapped ? " ok" : "");
+    drawEls.finish.disabled = d.mode === "edit" ? d.big : d.corners < 3;
+    if (drawEls.undo) drawEls.undo.disabled = !d.corners;
+  }
+
+  /** Shrinks a field being mended to the limit and shows all of it, clear of this panel and of the date bar. */
+  function shrinkField() {
+    const r = draw.shrink();
+    if (!r) return;
+    const side = root.closest(".side") ?? root, right = Math.max(0, side.getBoundingClientRect().right);
+    map.fitBounds(L.latLngBounds(r), { paddingTopLeft: [right + 30, 80], paddingBottomRight: [80, 150] });
+  }
+
   function drawView() {
-    const t = T();
-    return [
-      el("p", { class: "note", text: t.draw_help }),
+    const t = T(), editing = st.draw?.mode === "edit";
+    const cancel = () => { draw.stop(); st.draw = null; overlay.clearLayers(); st.view = "list"; render(); };
+    drawEls = {
+      status: el("p", { class: "note crop-draw-stat" }),
+      finish: el("button", { type: "button", class: "btn", text: t.finish, onclick: () => draw.finish() }),
+      undo: editing ? null : el("button", { type: "button", class: "btn", text: t.undo, title: "Backspace", onclick: () => draw.undo() }),
+    };
+    const out = [
+      el("p", { class: "note", text: editing ? t.edit_help : t.draw_help }),
+      drawEls.status,
       el("p", { class: "note small", text: t.day_hint }),
       el("div", { class: "crop-row" },
-        el("button", { type: "button", class: "btn", text: t.finish, onclick: () => draw.finish() }),
-        el("button", { type: "button", class: "btn", text: t.cancel, onclick: () => { draw.stop(); overlay.clearLayers(); st.view = "list"; render(); } })),
+        drawEls.finish,
+        editing ? el("button", { type: "button", class: "btn", text: t.redraw, onclick: () => draw.redraw() }) : drawEls.undo,
+        editing ? el("button", { type: "button", class: "btn", text: t.shrink, onclick: shrinkField }) : null,
+        el("button", { type: "button", class: "btn", text: t.cancel, onclick: cancel })),
     ];
+    queueMicrotask(drawStatus);
+    return out;
   }
 
   /* ---------------------------------------------------------------- form */
