@@ -4,6 +4,9 @@
 export const SOURCES = [
   { text: "Gorelick, N., et al. (2017). Google Earth Engine: Planetary-scale geospatial analysis for everyone. Remote Sensing of Environment 202, 18–27.", url: "https://doi.org/10.1016/j.rse.2017.06.031" },
   { text: "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's ESDIS.", url: "https://earthdata.nasa.gov/gibs" },
+  { text: "Base map: © OpenStreetMap contributors (ODbL), standard tiles under the OSMF tile usage policy.", url: "https://www.openstreetmap.org/copyright" },
+  { text: "Base map: © OpenTopoMap (CC-BY-SA); map data © OpenStreetMap contributors, SRTM.", url: "https://opentopomap.org" },
+  { text: "Base map: Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2024; CC BY-NC-SA 4.0, non-commercial use).", url: "https://s2maps.eu" },
   { text: "Muñoz-Sabater, J., et al. (2021). ERA5-Land: a state-of-the-art global reanalysis dataset for land applications. ECMWF, Copernicus Climate Change Service.", url: "https://doi.org/10.5194/essd-13-4349-2021" },
   { text: "NASA LP DAAC: MODIS MCD12Q1, MCD43A4, MCD64A1 v6.1; NASA FIRMS active fires; NASA GPM IMERG V07.", url: "https://lpdaac.usgs.gov/" },
   { text: "Contains modified Copernicus Sentinel data (Sentinel-1, Sentinel-2, Sentinel-5P).", url: "https://sentinels.copernicus.eu/" },

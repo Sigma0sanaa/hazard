@@ -48,7 +48,7 @@ export const T = {
     
     
     sources: "Эх сурвалж",
-    footer: "Өгөгдөл: NASA GIBS/FIRMS · Open-Meteo.com (CC BY 4.0) · Copernicus Atmosphere Monitoring Service (CAMS) ба GloFAS/CEMS-ийн өөрчилсөн мэдээлэл. Орон нутгийн албан ёсны сэрэмжлүүлгийг орлохгүй.",
+    footer: "Өгөгдөл: NASA GIBS/FIRMS · OpenStreetMap, OpenTopoMap, EOX Sentinel-2 cloudless · Open-Meteo.com (CC BY 4.0) · Copernicus Atmosphere Monitoring Service (CAMS) ба GloFAS/CEMS-ийн өөрчилсөн мэдээлэл. Орон нутгийн албан ёсны сэрэмжлүүлгийг орлохгүй.",
   },
   en: {
     title: "Mongolia hazard watch",
@@ -73,6 +73,6 @@ export const T = {
     
     
     sources: "Sources",
-    footer: "Data: NASA GIBS/FIRMS · Open-Meteo.com (CC BY 4.0) · contains modified Copernicus Atmosphere Monitoring Service (CAMS) and GloFAS/CEMS information. Does not replace official local warnings.",
+    footer: "Data: NASA GIBS/FIRMS · OpenStreetMap, OpenTopoMap, EOX Sentinel-2 cloudless · Open-Meteo.com (CC BY 4.0) · contains modified Copernicus Atmosphere Monitoring Service (CAMS) and GloFAS/CEMS information. Does not replace official local warnings.",
   },
 };

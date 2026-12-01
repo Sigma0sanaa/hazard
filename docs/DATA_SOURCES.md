@@ -38,6 +38,23 @@ Layer ids, tile matrix sets and formats below were **read from GIBS's own WMTS G
 
 Layers publish with different delays; the page uses the selected UTC date (default: yesterday). Sparse layers answer 404 for tiles without data, which shows as empty tiles, not an error.
 
+## Base maps
+
+Keyless tile layers selectable besides the NASA GIBS imagery (`js/config.js`, `BASEMAPS`). Read 2026-12-01.
+
+| Key | Tiles | Terms / credit | Notes |
+|---|---|---|---|
+| osm | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | [OSMF tile usage policy](https://operations.osmfoundation.org/policies/tiles/): light use only, visible attribution "© OpenStreetMap contributors" linking to https://www.openstreetmap.org/copyright, valid Referer/User-Agent (browsers send them), no bulk downloading or prefetching. Data ODbL | Thumbnails in the picker are one z5 tile each, loaded only while the picker is open |
+| topo | `https://tile.opentopomap.org/{z}/{x}/{y}.png` | Tiles CC-BY-SA ([OSM wiki](https://wiki.openstreetmap.org/wiki/OpenTopoMap) lists CC-BY-SA 3.0); map data © OpenStreetMap contributors, SRTM. New server since January 2026 (tile.opentopomap.org, Top-O-Map); asks big projects to get in touch | Its own terms page (opentopomap.org/about) could not be reached from the build container on 2026-12-01: **to check** |
+| s2cloudless | `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg` | Free for non-commercial use with attribution; CC BY-NC-SA 4.0 for 2018+ years ([licence](https://cloudless.eox.at/license-non-commercial)). Contains modified Copernicus Sentinel data 2024 | 2024 layer served at zoom 0–14 in EPSG:3857 ([EOX layer list](https://endurosat.maps.eox.at/)); beyond that the map enlarges the z14 tiles. A 2025 layer was released 2026-06-10 ([EOX](https://eox.at/2026/06/eoxcloudless-2025/)) but its licence was not checked, so 2024 is used. **Non-commercial only: if the site ever becomes commercial, drop this layer** |
+
+**Open checks after deploy:**
+
+- CORS headers of OpenTopoMap and EOX tiles (needed for downloads, which read tiles into a canvas). If missing, downloads fall back to MODIS Terra and say so. Confirm in a browser.
+- Whether tiles load from the live site (Referer accepted by all three servers).
+
+**Not used:** Google Map Tiles (API key and billing account needed); CARTO basemaps (API key required now, free non-commercial tier 5M tiles/month; sources disagree on the date: a README says "since 2025", [handsondataviz.org](https://handsondataviz.org/carto-basemaps-api-key.html) says enforcement from 2026-09-25; planned as a later step); Esri World Imagery (keyless terms not confirmed).
+
 ## Conflicts between sources
 
 - **Sentinel-2 offset rule.** The Planetary Computer's example notebook removes the 1000 offset by date (from 2022-01-25); the Copernicus Data Space forum says the processing baseline decides, since reprocessed archive scenes carry it too. **Governs: the baseline** (`s2:processing_baseline` ≥ 4), used throughout the site.
