@@ -238,7 +238,7 @@ const gate = (key, next) => requireAuth($("gate"), key, next, { t });
 /** The download menu: the notice comes only when it opens, closing it asks nothing. */
 function toggleDownloads() {
   if (state.menuOpen) setMenu(false);
-  closeBaseMenu(false);
+  closeBaseMenu();
   if ($("dl-menu").hidden) gate("download", () => state.downloads.toggle());
   else state.downloads.toggle();
 }
@@ -268,12 +268,22 @@ function renderBaseMenu() {
   const card = (key) => {
     const def = GIBS.layers.find((l) => l.key === key);
     const src = thumbUrl(def.static ? def : (versionAt(def, state.date) ?? def), state.date);
-    const b = el("button", { class: "bm-card", type: "button", "aria-pressed": String(Boolean(state.sat[key]?.on)),
+    const b = el("button", { class: "bm-card", type: "button", "data-key": key, "aria-pressed": String(Boolean(state.sat[key]?.on)),
       onclick: async () => { await pickBase(key); renderSat(); renderBaseMenu(); } },
       el("img", { loading: "lazy", alt: "", width: 64, height: 64, src }), el("span", { text: layerName("layer_" + key) }));
     return b;
   };
+  const had = m.contains(document.activeElement) ? document.activeElement.dataset?.key : null; // the re-render must not drop the focus
   m.replaceChildren(el("p", { class: "cap sub", text: t("rail_basemap") }), el("div", { class: "bm-grid" }, ...[on, "topo", "osm", "s2cloudless"].map(card)));
+  if (had) (m.querySelector(`[data-key="${had}"]`) ?? m.querySelector(".bm-card"))?.focus();
+}
+/** Escape: close the picker, and hand the focus back to its rail button when it was inside. */
+function escapeBaseMenu() {
+  const m = $("bm-menu");
+  if (m.hidden) return;
+  const inside = m.contains(document.activeElement);
+  closeBaseMenu();
+  if (inside) [...$("rail").children].find((b) => b.getAttribute("aria-label") === t("rail_basemap"))?.focus();
 }
 
 /** On a narrow screen the settings cover the map, so they fold away while an area is drawn. */
@@ -819,7 +829,7 @@ function wire() {
   $("veg-box").addEventListener("toggle", (e) => state.vegBox?.show(e.target.open));
   $("side-close").addEventListener("click", () => setSide(false));
   $("soon").addEventListener("click", hideSoon);
-  window.addEventListener("keydown", (e) => { if (e.key === "Escape") { hideSoon(); closeBaseMenu(); } });
+  window.addEventListener("keydown", (e) => { if (e.key === "Escape") { hideSoon(); escapeBaseMenu(); } });
 }
 
 /** What the results need. The opening image does not wait for any of it. */
