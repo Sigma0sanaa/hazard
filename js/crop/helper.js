@@ -11,8 +11,8 @@ import { adviceFor, answer, chipsFor, tipFor, windowTip } from "./helper_brain.j
 import { fitFirst } from "./helper_place.js";
 
 const WORDS = {
-  mn: { name: "Туслах", sub: "Дэлгэц дээрх тоог тайлбарлаж, зөвлөнө", ask: "Асуултаа бичнэ үү…", send: "Илгээх", more: "Дэлгэрэнгүй", min: "Хураах", open: "Туслахыг нээх", close: "Хаах", auto: "Зөвлөгөөг өөрөө харуулах", advice: "Юу хийвэл зүгээр вэ?" },
-  en: { name: "Helper", sub: "Explains the numbers on screen and advises", ask: "Ask a question…", send: "Send", more: "More", min: "Minimise", open: "Open the helper", close: "Close", auto: "Show tips by itself", advice: "What should I do?" },
+  mn: { name: "Туслах", sub: "Дэлгэц дээрх тоог тайлбарлаж, зөвлөнө", ask: "Асуултаа бичнэ үү…", send: "Илгээх", more: "Дэлгэрэнгүй", min: "Хураах", open: "Дарвал нээгдэнэ, чирвэл зөөгдөнө", close: "Хаах", auto: "Зөвлөгөөг өөрөө харуулах", advice: "Юу хийвэл зүгээр вэ?" },
+  en: { name: "Helper", sub: "Explains the numbers on screen and advises", ask: "Ask a question…", send: "Send", more: "More", min: "Minimise", open: "Tap to open, drag to move", close: "Close", auto: "Show tips by itself", advice: "What should I do?" },
 };
 
 // what may not be covered, and how much it matters: the results and open windows most, the bars and buttons less
@@ -68,7 +68,47 @@ export function createHelper({ getLang, getContext = () => null, focusRect = () 
   const root = el("div", { class: "hp", hidden: true }, card, tip, ava);
   document.body.append(root);
 
-  ava.addEventListener("click", () => setMode(st.mode === "open" ? "min" : "open"));
+  ava.addEventListener("click", () => { if (st.justDragged) return; setMode(st.mode === "open" ? "min" : "open"); });
+
+  /* ------------------------------------------------------------ dragging by hand */
+  // The sprout and the top of the chat can be dragged. Where the farmer puts it, it stays ("pinned"): it moves by
+  // itself again only when a new window opens over the screen.
+  let drag = null;
+  function dragStart(e) {
+    if (e.button !== 0 || !st.pos) return;
+    if (e.target.closest("button:not(.hp-ava), input, a, label")) return; // the buttons inside keep their own click
+    drag = { sx: e.clientX, sy: e.clientY, x0: st.pos.x, y0: st.pos.y, moved: false, el: e.currentTarget, id: e.pointerId };
+  }
+  function dragMove(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+    if (!drag.moved) {
+      if (Math.hypot(dx, dy) < 5) return; // a tap, not a drag
+      drag.moved = true;
+      try { drag.el.setPointerCapture(drag.id); } catch { /* the pointer is gone */ }
+      root.classList.add("still", "dragging");
+      clearTimeout(st.tipTimer);
+    }
+    const r = root.getBoundingClientRect();
+    const x = Math.min(Math.max(4, drag.x0 + dx), window.innerWidth - r.width - 4);
+    const y = Math.min(Math.max(4, drag.y0 + dy), window.innerHeight - r.height - 4);
+    setAt(x, y, false);
+    st.pos = { x, y }; st.br = { x: x + r.width, y: y + r.height }; st.size = { w: Math.ceil(r.width), h: Math.ceil(r.height) };
+    e.preventDefault();
+  }
+  function dragEnd(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (drag.moved) {
+      st.pinned = true;
+      st.justDragged = true; setTimeout(() => { st.justDragged = false; }, 0); // the click that ends a drag does not open or fold
+      root.classList.remove("still", "dragging");
+    }
+    drag = null;
+  }
+  for (const n of [ava, head]) n.addEventListener("pointerdown", dragStart);
+  window.addEventListener("pointermove", dragMove, { passive: false });
+  window.addEventListener("pointerup", dragEnd);
+  window.addEventListener("pointercancel", dragEnd);
   root.addEventListener("keydown", (e) => { if (e.key === "Escape" && st.mode !== "min") { e.stopPropagation(); setMode("min"); } });
 
   /* ------------------------------------------------------------ what it says */
@@ -206,6 +246,12 @@ export function createHelper({ getLang, getContext = () => null, focusRect = () 
       setAt(ax, ay, true); st.pos = { x: ax, y: ay };
     }
     st.size = size;
+    if (st.pinned) { // where the farmer put it: only kept on screen
+      const px = Math.min(Math.max(4, st.pos?.x ?? 12), view.w - size.w - 4), py = Math.min(Math.max(4, st.pos?.y ?? 12), view.h - size.h - 4);
+      if (!st.pos || px !== st.pos.x || py !== st.pos.y) setAt(px, py, false);
+      st.pos = { x: px, y: py }; st.br = { x: px + size.w, y: py + size.h }; st.placed = true;
+      return;
+    }
     const sizes = st.mode === "tip" ? [size, { w: 64, h: 64 }] : [size];
     const fit = fitFirst({ view, sizes, obstacles: obstacles(), from: st.placed ? st.pos : null });
     if (st.mode === "tip" && fit.index > 0) {
@@ -234,7 +280,10 @@ export function createHelper({ getLang, getContext = () => null, focusRect = () 
   function checkWindows() {
     const now = new Set();
     for (const [sel, kind] of WINDOWS) if (document.querySelector(sel) && !(kind === "dialog" && now.size)) now.add(kind);
-    for (const k of now) if (!st.windows.has(k)) offer(windowTip(k, getContext(), getLang()), { force: k !== "dialog" });
+    for (const k of now) if (!st.windows.has(k)) {
+      if (k !== "layers") st.pinned = false; // a new window: step aside from it even if the farmer put the helper there
+      offer(windowTip(k, getContext(), getLang()), { force: k !== "dialog" });
+    }
     st.windows = now;
     if (st.held && !covering()) { st.held = false; screenTip(); } // the window closed: now the tip about the screen under it
   }
