@@ -40,6 +40,17 @@ A web page showing flood, wildfire and dust-storm indices for 21 aimags and Ulaa
 
 `vercel.com/new` → энэ репог **Import** → тохиргоог өөрчлөхгүйгээр **Deploy**. `vercel.json` нь `scripts/vercel-build.sh`-ийг ажиллуулж, GitHub Pages-тэй ижил `_site` хавтсыг угсарна (Earth Engine өгөгдлийг `gee-data` салбараас татна). Vercel зөвхөн `main`-д push хийхэд дахин build хийдэг тул өгөгдөл Pages шиг 3 цаг тутам өөрөө шинэчлэгдэхгүй: шинэчлэхийн тулд Vercel → Deployments → **Redeploy**. Репогоос CLI-аар (`vercel deploy`) оруулж болохгүй: сайт ~210 MB, Hobby төлөвлөгөөний CLI хязгаар 100 MB.
 
+### Утас, компьютерт апп болгон суулгах / Install as an app
+
+Сайт PWA тул утас, компьютерт тусдаа апп болж суудаг; нүүр дэлгэцийн дүрс нь тооцоолох үед гардаг S тэмдэг, ногоон дээр алтан шаргал өнгөтэй.
+The site is a PWA: it installs as an app on a phone or a laptop, with the S mark of the computing screen in gold on green as its icon.
+
+* **Android, Windows, macOS, Linux (Chrome, Edge, Samsung Internet):** цэс (☰) → **Апп болгон суулгах**, эсвэл хаягийн мөрний суулгах дүрс.
+* **iPhone, iPad:** Safari → **Хуваалцах** → **Нүүр дэлгэцэд нэмэх** (Add to Home Screen). Цэсний товч ч мөн энэ алхмыг харуулна.
+* **Mac Safari 17+:** File → **Add to Dock**.
+
+Файлууд: `manifest.webmanifest`, `sw.js` (сүлжээ эхэлж, хуулбар нь зөвхөн сүлжээгүй үед; `data/` хадгалахгүй), `js/install.js`, `icons/`. Дүрсийг өөрчилбөл `node scripts/build-icons.mjs` ажиллуулж `icons/`-ийг commit хийнэ.
+
 ## Шалгасан байдал / Verification status
 
 * Open-Meteo өгөгдлийн татаж авалт GitHub Actions дээр бодитоор ажилласан (22/22 цэг).

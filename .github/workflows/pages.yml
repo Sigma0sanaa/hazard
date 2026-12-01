@@ -44,6 +44,7 @@ jobs:
           mkdir _site
           cp -r index.html css js vendor data docs _site/
           cp sitemap.xml google692f6804d2dc0f57.html _site/
+          cp -r manifest.webmanifest sw.js icons _site/  # installing as an app (js/install.js)
           touch _site/.nojekyll
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
