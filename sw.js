@@ -38,7 +38,10 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(req.url);
   if (!own(url) || req.headers.has("range")) return;
   const nav = req.mode === "navigate";
-  e.respondWith(fetch(req).then((res) => {
+  // Scripts and styles: "no-cache" checks the browser's own copy with the site each time (a short 304 when unchanged).
+  // Without it a script stays up to 10 minutes in the HTTP cache after a new version is published (GitHub Pages:
+  // max-age=600). The page itself is fetched as asked: a navigation cannot be re-made with other options.
+  e.respondWith((nav ? fetch(req) : fetch(req, { cache: "no-cache" })).then((res) => {
     if (res.ok && res.type === "basic") {
       const copy = res.clone();
       // every address of the page (with ?query or #hash) is kept as the one start page

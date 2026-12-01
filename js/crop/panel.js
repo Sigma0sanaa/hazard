@@ -1,5 +1,5 @@
-/* The crop section: the farmer's list of fields in the left panel, adding a field (where I am, draw, file), and the
- * view of one field: the latest clear Sentinel-2 index on the map, the season curve, the change since the previous
+/* The crop section: the farmer's list of fields in the left panel, with the fields he ticked watched together (js/crop/
+ * monitor.js), adding a field (where I am, draw, file), and the view of one field: the latest clear Sentinel-2 index on the map, the season curve, the change since the previous
  * clear image, radar wetness, weather and soil. Everything runs in the browser; the field's shape never leaves it
  * (only its box and centre go to the Planetary Computer and Open-Meteo). */
 import { el, svg } from "../dom.js";
@@ -8,7 +8,8 @@ import { CT, fill } from "./text.js";
 import { CROPS, checkRing, fieldBox, fieldHa, fromGeoJSON, fromKml, newField, toGeoJSON } from "./field.js";
 import { GROUPS, defaultIndex, indexById } from "./indices.js";
 import { createStore } from "./store.js";
-import { CLEAR_MIN, fieldStats, indexRaster, latestClear, seasonPasses, seasonSeries } from "./scenes.js";
+import { CLEAR_MIN, fieldStats, indexRaster, latestClear, mapLimit, seasonPasses, seasonSeries } from "./scenes.js";
+import { fieldSummary, trendOf } from "./monitor.js";
 import { wetnessFor } from "./radar.js";
 import { fieldForecast, fieldWeather, makeFrozenOn } from "./weather.js";
 import { openWeather } from "./weatherview.js";
@@ -23,6 +24,8 @@ const DAY = 86400000;
 const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
 const FIRST_YEAR = 2017; // Sentinel-2 L2A over Mongolia, both satellites
 const fmt = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v) ? "—" : v.toFixed(d));
+const FRESH_MS = 6 * 3600000; // a watched field's summary of today is read again after this
+const TREND_COL = { down: "#e5484d", up: "#46a758", flat: "#f5c04a", none: "#ffffff" };
 const paletteOf = (id) => (id === "mndwi" || id === "ndwi" || id === "ndmi" ? PALETTES.water : PALETTES.veg);
 
 /** The season a day belongs to: April to October of its year; January to March still show last year's season. */
@@ -41,8 +44,22 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   const draw = initPolyDraw(map, { onDone: (ring) => { st.ring = ring; st.view = "form"; render(); }, onCancel: () => { st.view = "list"; render(); } });
   const current = () => st.fields.find((f) => f.id === st.id) ?? null;
   const guard = createGuard(() => [st.id, st.tab, st.layer === "index" ? st.indexId : "x:" + st.layer, st.day, yearNow()]);
-  const summaries = new Map(); // field id -> { ix, mean, date, delta } of the last view, for the list
+  const summaries = new Map(); // field id -> { ix, day, mean, date, delta, at } for the list, of the day it was made for
   const say = (m) => { st.msg = m; render(); };
+  const watched = (f) => f.watch !== false; // a field is watched unless the farmer took its tick off
+
+  /** The season's passes of a field, searched once and shared by the list and the field's view. A season with a pass
+   * left unjudged (a failed request) is searched again next time. */
+  const seasons = new Map();
+  function passesOf(f, year) {
+    const key = `${f.id}:${year}`, had = seasons.get(key);
+    if (had && !had.retry) return had.p;
+    const p = seasonPasses(f, year, Date.now(), store);
+    const entry = { p, retry: false };
+    seasons.set(key, entry);
+    p.then((all) => { entry.retry = all.some((x) => x.share === null); }, () => seasons.delete(key));
+    return p;
+  }
 
   async function reload() {
     st.fields = await store.list();
@@ -53,39 +70,96 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   /** What the list says about a field: the index mean of its latest clear image, the change, the date. */
   async function saveSummary() {
     const f = current(), r = st.raster;
-    if (!f || !r || !st.latest || st.day !== today()) return; // the list tells the newest image, not one of a day picked in the past
+    if (!f || !r || !st.latest) return;
     const s = fieldStats(r.values, r.mask);
     if (!s) return;
     const prev = (st.series ?? []).filter((q) => q.date < st.latest.date).pop();
-    const v = { ix: st.indexId, mean: s.mean, date: st.latest.date, delta: prev && Number.isFinite(prev.mean) ? s.mean - prev.mean : null };
+    const v = { ix: st.indexId, day: st.day, mean: s.mean, date: st.latest.date, share: st.latest.share, prev: prev?.date ?? null,
+      delta: prev && Number.isFinite(prev.mean) ? s.mean - prev.mean : null, at: Date.now() };
     summaries.set(f.id, v);
-    await store.cachePut(`${f.id}:summary`, v);
+    drawOutlines();
+    if (st.day === today()) await store.cachePut(`${f.id}:summary`, v); // a day picked in the past is shown, not kept
   }
 
+  /** Watched fields: coloured by the change of their index (red down, green up, amber steady); others thin and dashed. */
   function drawOutlines() {
     outlines.clearLayers();
     for (const f of st.fields) {
-      const on = f.id === st.id;
-      L.polygon(f.ring, { color: on ? "#ffeb3b" : "#ffffff", weight: on ? 2.5 : 1.5, fill: !on, fillOpacity: 0.05 })
+      const on = f.id === st.id, w = watched(f), v = summaries.get(f.id);
+      const col = on ? "#ffeb3b" : !w ? "#9aa0a6" : TREND_COL[v && v.day === st.day ? trendOf(v.delta) : "none"];
+      L.polygon(f.ring, { color: col, weight: on ? 2.5 : w ? 2 : 1, dashArray: w || on ? null : "4 4", fill: !on, fillColor: col, fillOpacity: w ? 0.12 : 0.04 })
         .on("click", () => { if (!draw.active()) openField(f.id); }).bindTooltip(f.name).addTo(outlines); // while drawing, the tap is a corner
     }
   }
 
+  /* ---------------------------------------------------------------- watching many fields */
+  const stale = (v) => !v || v.day !== st.day || v.error || (st.day === today() && Date.now() - (v.at ?? 0) > FRESH_MS);
+  let monToken = 0;
+
+  /** Brings the summary of every watched field to the day of the date bar: two fields at a time, without covering the
+   * screen, each shown as soon as it is known. `all` reads fresh ones again too. */
+  async function refreshWatched(all = false) {
+    const tk = ++monToken, day = st.day;
+    const todo = st.fields.filter((f) => watched(f) && (all || stale(summaries.get(f.id))));
+    if (!todo.length) { st.mon = null; if (st.view === "list") render(); return; }
+    st.mon = { done: 0, n: todo.length, ids: new Set(todo.map((f) => f.id)) };
+    if (st.view === "list") render();
+    await mapLimit(todo, 2, async (f) => {
+      if (tk !== monToken) return;
+      let v;
+      try { v = { ...(await fieldSummary(f, day, await passesOf(f, seasonYear(day)))), at: Date.now() }; }
+      catch (e) { v = { day, error: e.message, at: Date.now() }; }
+      if (tk !== monToken) return;
+      summaries.set(f.id, v);
+      if (day === today() && !v.error) await store.cachePut(`${f.id}:summary`, v);
+      st.mon.done++; st.mon.ids.delete(f.id);
+      drawOutlines();
+      if (st.view === "list") render();
+    });
+    if (tk !== monToken) return;
+    st.mon = null;
+    if (st.view === "list") render();
+  }
+
+  async function setWatch(ids, on) {
+    for (const f of st.fields.filter((x) => ids.includes(x.id) && watched(x) !== on)) await store.put({ ...f, watch: on });
+    await reload();
+    render();
+    if (on) refreshWatched();
+  }
+
+  /** The line under a field's name in the list. */
+  function statusOf(f) {
+    const t = T(), v = summaries.get(f.id);
+    if (!watched(f)) return el("span", { class: "mon-off", text: t.mon_off });
+    if (st.mon?.ids.has(f.id) && (!v || v.day !== st.day)) return el("span", { text: t.mon_wait });
+    if (!v || v.day !== st.day) return el("span", { text: "—" });
+    if (v.error) return el("span", { class: "warn", text: t.failed + v.error });
+    if (v.none || !Number.isFinite(v.mean)) return el("span", { text: fill(t.mon_noimg, { d: v.day }) });
+    const ix = indexById(v.ix), tr = trendOf(v.delta), age = Math.round((Date.now() - Date.parse(v.date)) / DAY);
+    const arrow = tr === "down" ? "▼" : tr === "up" ? "▲" : tr === "flat" ? "≈" : "";
+    return el("span", {},
+      `${ix?.name[getLang()] ?? ix?.name.mn ?? v.ix} ${fmt(v.mean)} `,
+      Number.isFinite(v.delta) ? el("b", { class: "tr-" + tr, text: `${arrow}${fmt(Math.abs(v.delta))}` }) : null,
+      ` · ${v.date} (${age < 1 ? t.today : fill(t.ago, { d: age })})`);
+  }
+
   /* ---------------------------------------------------------------- list */
   function listView() {
-    const t = T();
-    const items = st.fields.map((f) => {
-      const raw = summaries.get(f.id), ok = raw && Number.isFinite(raw.mean) && indexById(raw.ix);
-      const v = ok ? { ...raw, delta: Number.isFinite(raw.delta) ? raw.delta : null } : null, ix = v && indexById(v.ix); // an older summary may hold ±Infinity
-      const age = v ? Math.round((Date.now() - Date.parse(v.date)) / DAY) : null;
-      return el("li", {},
-        el("button", { type: "button", class: "crop-item", onclick: () => openField(f.id) },
-          el("b", { text: f.name }), el("span", { text: `${t.crops[f.crop] ?? f.crop} · ${Math.round(fieldHa(f))} ${t.ha}` }),
-          v ? el("span", { text: `${ix.name[getLang()] ?? ix.name.mn} ${fmt(v.mean)}${v.delta === null ? "" : ` ${v.delta < 0 ? "▼" : "▲"}${fmt(Math.abs(v.delta))}`} · ${v.date} (${age < 1 ? t.today : fill(t.ago, { d: age })})` }) : null));
-    });
+    const t = T(), n = st.fields.filter(watched).length, allOn = n === st.fields.length;
+    const items = st.fields.map((f) => el("li", { class: "crop-li" + (watched(f) ? " on" : "") },
+      el("input", { type: "checkbox", class: "crop-watch", checked: watched(f), title: t.watch, "aria-label": `${t.watch}: ${f.name}`, onchange: (e) => setWatch([f.id], e.target.checked) }),
+      el("button", { type: "button", class: "crop-item", onclick: () => openField(f.id) },
+        el("b", { text: f.name }), el("span", { text: `${t.crops[f.crop] ?? f.crop} · ${Math.round(fieldHa(f))} ${t.ha}` }), statusOf(f))));
+    const head = st.fields.length ? el("div", { class: "crop-mon" },
+      el("span", { text: st.mon ? fill(t.mon_busy, { k: st.mon.done, n: st.mon.n }) : fill(t.mon_head, { n, m: st.fields.length, d: st.day }) }),
+      el("button", { type: "button", class: "linkish", text: allOn ? t.mon_none : t.mon_all, onclick: () => setWatch(st.fields.map((f) => f.id), !allOn) }),
+      el("button", { type: "button", class: "linkish", text: t.mon_refresh, disabled: !n || Boolean(st.mon), onclick: () => refreshWatched(true) })) : null;
     return [
       el("h3", { text: t.title }),
+      head,
       st.fields.length ? el("ol", { class: "crop-list" }, ...items) : el("p", { class: "note", text: t.empty }),
+      st.fields.length ? el("p", { class: "note small", text: t.mon_note }) : null,
       el("div", { class: "crop-row" },
         el("button", { type: "button", class: "btn", text: t.add_here, onclick: addHere }),
         el("button", { type: "button", class: "btn", text: t.add_draw, onclick: () => { st.view = "draw"; st.msg = ""; render(); draw.start(); } })),
@@ -162,6 +236,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
       const r = /\.kml$/i.test(file.name) ? fromKml(text) : fromGeoJSON(JSON.parse(text));
       for (const f of r.fields) await store.put(f);
       await reload();
+      refreshWatched();
       say([fill(t.imported, { n: r.fields.length }), ...[...new Set(r.errors)].map((e) => t.err[e] ?? e)].join(" "));
     } catch (e) { say(fill(t.import_err, { e: e.message })); }
   }
@@ -207,7 +282,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
         st.passes = null; st.latest = null; st.raster = null; st.series = null; st.past = null; st.change = null;
         render();
         cover();
-        const all = await seasonPasses(f, year, Date.now(), store);
+        const all = await passesOf(f, year);
         if (!live()) return;
         st.season = { key, all };
       }
@@ -514,7 +589,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     } else if (st.tab === "wet") body = [wetBlock()];
     else body = [el("p", { class: "note small", text: t.note3d })];
     return [
-      el("button", { type: "button", class: "linkish", text: t.back, onclick: () => { st.id = null; st.view = "list"; st.token++; overlay.clearLayers(); drawOutlines(); render(); } }),
+      el("button", { type: "button", class: "linkish", text: t.back, onclick: () => { st.id = null; st.view = "list"; st.token++; overlay.clearLayers(); drawOutlines(); render(); refreshWatched(); } }),
       el("h3", { text: f.name }),
       el("p", { class: "note small", text: `${t.crops[f.crop] ?? f.crop} · ${Math.round(fieldHa(f))} ${t.ha}${f.sown ? ` · ${t.sown}: ${f.sown}` : ""}` }),
       el("div", { class: "crop-row" },
@@ -543,14 +618,17 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
         const b = st.fields.map(fieldBox).reduce((a, c) => ({ s: Math.min(a.s, c.s), n: Math.max(a.n, c.n), w: Math.min(a.w, c.w), e: Math.max(a.e, c.e) }));
         map.fitBounds([[b.s, b.w], [b.n, b.e]], { padding: [60, 60], maxZoom: 14 });
       }
+      if (!st.id) refreshWatched();
     },
-    close() { st.shown = false; st.token++; draw.stop(); outlines.remove(); overlay.remove(); onClose(); },
+    close() { st.shown = false; st.token++; monToken++; st.mon = null; draw.stop(); outlines.remove(); overlay.remove(); onClose(); },
     render,
     /** The day of the date bar; an open field moves to its newest clear image up to that day. */
     async setDay(d) {
       if (!d || d === st.day) return;
       st.day = d;
-      if (!st.shown || !current()) return;
+      if (!st.shown) return;
+      drawOutlines(); // the colours belong to the day
+      if (!current()) { if (st.view === "list") refreshWatched(); return; }
       if (st.view === "field") await loadDay();
       else st.dayDirty = true;
     },
