@@ -60,7 +60,7 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
 
   /* ------------------------------------------------- the result in figures */
   /** The result as plain facts, in English and ASCII: file headers of GIS formats hold nothing else. */
-  function facts(c) {
+  function facts(c, shown) {
     const d = c.day, b = d.budget, v = c.m.verification?.[state.hazard], area = c.s?.box ?? c.view;
     return {
       project: "Mongolia Hazard Watch", hazard: U.en[state.hazard], obs_date: state.date, area_bbox_wsen: [area.w, area.s, area.e, area.n].map((x) => x.toFixed(3)).join(","),
@@ -69,7 +69,7 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
       u_input: round(b.parts.input), u_model: round(b.parts.model), u_sampling: round(b.parts.sampling),
       ...(isDzud(state) ? dzudFields(d.mean, c.cells, state.day) : {}),
       verification_auc: round(v?.auc, 2), verification_period: v?.period ?? null, data_version: c.m.generated_at, grid_deg: c.m.grid.dx,
-      sources: "Google Earth Engine, NASA GIBS", note: "Not an official warning. The score is a relative index, not a probability.",
+      sources: `Google Earth Engine, NASA GIBS${shown?.static ? `. Base map: ${shown.source}` : ""}`, note: "Not an official warning. The score is a relative index, not a probability.",
     };
   }
 
@@ -87,10 +87,10 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
   };
 
   const detail = (o) => Object.entries(o).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => `${k}: ${v}`).join("\n");
-  const sidecar = (c, title, extra = {}) => arcgisXml({ title, summary: summaryEn(c), description: detail({ ...facts(c), ...extra }), credits: "Google Earth Engine, NASA GIBS. Copyright holders of the source data keep their rights." });
+  const sidecar = (c, title, extra = {}, shown) => arcgisXml({ title, summary: summaryEn(c), description: detail({ ...facts(c, shown), ...extra }), credits: `Google Earth Engine, NASA GIBS${shown?.static ? `, ${shown.source}` : ""}. Copyright holders of the source data keep their rights.` });
 
   /* ----------------------------------------------------------- map image */
-  function errorLines(c) {
+  function errorLines(c, shown) {
     const f = (v) => (typeof v === "number" ? `±${v.toFixed(1)}` : t("u_none")), b = c.day.budget, v = c.m.verification?.[state.hazard];
     const at = b.missing.length ? "≥" : "", pct = relative(b.U, c.day.mean);
     const lines = [{ text: t("x_error"), strong: true },
@@ -100,7 +100,7 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
     if (b.missing.length) lines.push({ text: t("x_missing"), warn: true });
     if (v?.auc) lines.push({ text: fill("x_verify", { a: v.auc.toFixed(2), p: v.period ?? "" }) });
     if (c.m.bridge_from && state.date >= c.m.bridge_from) lines.push({ text: t("x_bridge"), warn: true });
-    lines.push(...plumeLines(c), { text: t("x_grid") }, { text: t("x_not_official"), warn: true });
+    lines.push(...plumeLines(c), { text: t("x_grid") }, ...(shown?.static ? [{ text: fill("x_base_src", { src: shown.source }) }] : []), { text: t("x_not_official"), warn: true });
     return lines;
   }
 
@@ -135,7 +135,7 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
       risk: risky && state.mode === "zones" ? { canvas: state.risk.canvas, box: state.risk.box } : null,
       soums: risky && state.mode === "soums" && state.soums ? state.soums.features.map((f) => { const v = state.soumLayer.score(f); return { geometry: f.geometry, color: v === null || v === undefined ? "#555" : classOf(v).color }; }) : null,
       borders: borders(), plume: c.plume, selection: c.s ? { box: c.s.box, geom: c.s.geom } : null,
-      legend: risky ? classes().map((k) => ({ color: k.color, label: classLabel(k.key) })) : [], error: risky ? [...errorLines(c), ...(fellBack ? [{ text: t("x_base_fallback"), warn: true }] : [])] : imageLines(c, base, fellBack),
+      legend: risky ? classes().map((k) => ({ color: k.color, label: classLabel(k.key) })) : [], error: risky ? [...errorLines(c, base), ...(fellBack ? [{ text: t("x_base_fallback"), warn: true }] : [])] : imageLines(c, base, fellBack),
     });
   }
 
@@ -144,7 +144,7 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
   async function placedImage(c, ext, clean = false) {
     const name = fileBase(c), { canvas, bounds, base } = await mapCanvas(c, clean);
     const files = [await entry(`${name}.${ext}`, await (ext === "png" ? toPng : toJpeg)(canvas)), await entry(`${name}.${ext === "png" ? "pgw" : "jgw"}`, worldFile(bounds, canvas.width, canvas.height)),
-      await entry(`${name}.prj`, MERCATOR_WKT), await entry(`${name}.${ext}.aux.xml`, auxXml({ wkt: MERCATOR_WKT, meta: c.day ? facts(c) : imageFacts(base) }))];
+      await entry(`${name}.prj`, MERCATOR_WKT), await entry(`${name}.${ext}.aux.xml`, auxXml({ wkt: MERCATOR_WKT, meta: c.day ? facts(c, base) : imageFacts(base) }))];
     return { files, shown: base };
   }
   const asJpg = async (c) => ({ base: `${fileBase(c)}_jpg`, ...(await placedImage(c, "jpg")) });
@@ -160,8 +160,8 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
     const name = `${fileBase(c)}_map`, { canvas, bounds, base } = await mapCanvas(c, !c.day);
     const rgba = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
     const about = c.day ? summaryEn(c) : `Mongolia Hazard Watch: satellite image, ${base.sensor}, ${imgDate(base)}. Source: ${sourceOf(base)}.`;
-    const tif = geoTiffRgb({ w: canvas.width, h: canvas.height, rgba, box: bounds, description: about, meta: c.day ? facts(c) : imageFacts(base) });
-    const notes = c.day ? sidecar(c, `Mongolia Hazard Watch: ${U.en[state.hazard]} map, ${state.date}`) : arcgisXml({ title: `Mongolia Hazard Watch: satellite image, ${imgDate(base)}`, summary: about, description: detail(imageFacts(base)), credits: sourceOf(base) });
+    const tif = geoTiffRgb({ w: canvas.width, h: canvas.height, rgba, box: bounds, description: about, meta: c.day ? facts(c, base) : imageFacts(base) });
+    const notes = c.day ? sidecar(c, `Mongolia Hazard Watch: ${U.en[state.hazard]} map, ${state.date}`, {}, base) : arcgisXml({ title: `Mongolia Hazard Watch: satellite image, ${imgDate(base)}`, summary: about, description: detail(imageFacts(base)), credits: sourceOf(base) });
     return { base: `${name}_tif`, files: [await entry(`${name}.tif`, tif), await entry(`${name}.tif.xml`, notes)], shown: base };
   }
 
@@ -284,7 +284,8 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
   const asReport = (c) => single(`${fileBase(c)}_report.json`, JSON.stringify(reportOf(c), null, 1));
 
   /* ------------------------------------------------- the explanation text */
-  function explanation(c, what, files, shown = baseLayer()) {
+  function explanation(c, what, files, drawn) {
+    const shown = drawn ?? baseLayer(); // hazard files that draw no map (grids, tables) credit no base
     const L = [], pair = (k, v) => L.push(`${t(k)}: ${v}`), section = (k) => L.push("", t(k).toUpperCase(), "-".repeat(46));
     const num = (v) => v.toLocaleString("en-US"), part = (v) => (typeof v === "number" ? `±${v.toFixed(1)}` : t("u_none"));
     L.push(t(c.day ? "title" : "x_image_title").toUpperCase(), "=".repeat(46));
@@ -364,6 +365,7 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
     for (const [re, key] of [[/\.tif$/, "n_open_tif"], [/\.shp$/, "n_open_shp"], [/\.csv$/, "n_open_csv"], [/\.(jpg|png)$/, "n_open_img"], [/\.km[lz]$/, "n_open_kml"], [/\.geojson$/, "n_open_json"]]) if (has(re)) L.push(t(key));
     section("n_sources");
     L.push(c.day ? t("x_grid") : fill("x_image_src", { r: shown.res, src: sourceOf(shown) }));
+    if (c.day && drawn?.static) L.push(fill("x_base_src", { src: shown.source }));
     if (c.day) pair("n_version", c.m.generated_at);
     L.push("", t("footer"), t("copyright"));
     return "﻿" + L.join("\r\n") + "\r\n";
