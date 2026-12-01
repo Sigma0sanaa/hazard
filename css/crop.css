@@ -157,3 +157,9 @@ body.crop #legend, body.crop #t-view, body.crop #modes, body.crop #soum-box, bod
   .hp-ava svg, .hp-leaf, .hp-eye, .hp.hop .hp-ava svg, .hp-card, .hp-tip { animation: none; }
 }
 .hp.narrow .hp-tip { width: 196px; } /* beside a wide window, where the full bubble does not fit */
+/* dragging the helper by hand (js/crop/helper.js): the sprout and the top of the chat */
+.hp-ava, .hp-head { touch-action: none; }
+.hp-head { cursor: grab; }
+.hp.dragging, .hp.dragging * { cursor: grabbing !important; user-select: none; }
+.hp.dragging .hp-ava svg { animation: none; transform: scale(1.08) rotate(-4deg); }
+.hp-msg p + p { margin-top: 5px; }

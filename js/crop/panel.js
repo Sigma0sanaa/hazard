@@ -731,6 +731,8 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
       change: onField && st.change ? (st.change.none ? { none: true } : { mean: st.change.stats?.mean ?? null, prev: st.change.prev }) : null,
       wet: onField && w ? (w.reason ? { reason: w.reason, date: w.date } : { mean: statsOf(w.values, w.mask)?.mean ?? null, date: w.date }) : null,
       weather: onField ? st.weather : null, forecast: onField ? st.forecast ?? null : null,
+      // the season's highest mean so far, for "now is n% of this season's peak"
+      peak: onField && st.series?.length ? st.series.filter((q) => Number.isFinite(q.mean) && (!st.latest || q.date <= st.latest.date)).reduce((a, q) => (!a || q.mean > a.mean ? q : a), null) : null,
     };
   }
   /** Where the open field's results lie on the screen, for the helper to keep clear of. */

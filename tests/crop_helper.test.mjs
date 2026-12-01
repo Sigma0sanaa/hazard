@@ -40,14 +40,19 @@ export function check() {
       ix: { id: "ndvi", range: [-0.2, 1] }, stats: { mean: 0.72, median: 0.74, p10: 0.3, p90: 0.85, n: 900 }, delta: -0.08, prevDate: "2026-07-10",
       latest: { date: "2026-07-20", cloud: 0 }, weather: { rain7: 1, rain30: 20 } };
     const tip = tipFor(ctx, lang);
-    yes(`${lang}: a fall is a warning that names the size and the earlier image`, tip.tone === "warn" && text(tip).includes("0.08") && text(tip).includes("2026-07-10"));
-    yes(`${lang}: NDVI read by the USGS bands`, text(tip).includes("0.6–0.9"));
-    yes(`${lang}: an uneven field is pointed out`, text(tip).includes("0.30") && text(tip).includes("0.85"));
+    yes(`${lang}: a fall is a red warning that names the size`, tip.tone === "warn" && tip.title.startsWith("🔴") && text(tip).includes("0.08"));
+    yes(`${lang}: a verdict, then what it shows, means and what to do`, tip.lines[0].startsWith("👀") && tip.lines[1].startsWith("💡") && tip.lines[2].startsWith("👉"));
+    const flat = tipFor({ ...ctx, delta: 0.005 }, lang);
+    yes(`${lang}: NDVI in plain words by the USGS bands`, flat.title.startsWith("🟡") && /өтгөн, сайн|Dense, healthy/.test(text(flat)));
+    yes(`${lang}: an uneven field is pointed out`, /сул байна|weak/.test(text(flat)));
+    const peak = tipFor({ ...ctx, delta: null, stats: { ...ctx.stats, mean: 0.4 }, peak: { mean: 0.8, date: "2026-07-01" } }, lang);
+    yes(`${lang}: the number against this year's peak`, text(peak).includes("50%") && text(peak).includes("0.80"));
     const off = tipFor({ ...ctx, day: "2026-12-01", today: "2026-12-01", latest: { date: "2026-10-04", cloud: 0 }, ix: { id: "ndre", range: [-0.1, 0.7] }, stats: { mean: 0.16, median: 0.16, p10: 0.1, p90: 0.2 }, delta: null }, lang);
-    yes(`${lang}: out of season and after harvest, low is normal`, /4–10|April–October/.test(text(off)) && /9-р сард|September/.test(text(off)));
-    yes(`${lang}: an old image is flagged`, /58 хоног|58 days/.test(text(off)));
+    yes(`${lang}: off season, low is normal, pick a summer day`, off.title.startsWith("❄️") && /6–8|June–August/.test(text(off)));
+    const old = tipFor({ ...ctx, day: "2026-08-30", today: "2026-08-30" }, lang);
+    yes(`${lang}: an old image is flagged`, /41 хоног|41 days/.test(text(old)));
     const adv = adviceFor(ctx, lang);
-    yes(`${lang}: advice asks to check on the ground`, /талбай дээрээ очиж|on the ground/.test(text(adv)));
+    yes(`${lang}: advice asks to check on the ground`, /талбай дээрээ очиж|look at the field/.test(text(adv)));
     yes(`${lang}: advice notes the little rain`, text(adv).includes(lang === "en" ? "Only 1 mm" : "1 мм"));
     const winter = adviceFor({ ...ctx, day: "2026-12-01", today: "2026-12-01" }, lang);
     yes(`${lang}: no irrigation or spraying advice in winter`, !/усалгааны төлөвлөгөө|irrigate, check|Шүрших:|Spraying:/.test(text(winter)) && /Бүтээмжийн|productivity/.test(text(winter)));
@@ -62,6 +67,7 @@ export function check() {
   yes("topics: Mongolian questions", topicOf("NDRE гэж юу вэ?") === "ndre" && topicOf("Юу хийвэл зүгээр вэ?") === "advice" && topicOf("Энэ утга юу гэсэн үг вэ?") === "result"
     && topicOf("Талбай яаж нэмэх вэ?") === "add" && topicOf("салхи хэд вэ") === "weather" && topicOf("Талбайн өнгө юуг заадаг вэ?") === "watch");
   yes("topics: English questions", topicOf("What is MSAVI2?") === "msavi2" && topicOf("when can I spray") === "weather" && topicOf("Where are fields stored?") === "privacy");
+  yes("topics: moving the helper", topicOf("Яаж зөөх вэ?") === "move" && topicOf("can I drag you") === "move");
   yes("topics: a word inside another word does not count", topicOf("ганцхан талбай") !== "ndmi");
 
   /* weather: hours fit to spray, frost */
@@ -69,7 +75,7 @@ export function check() {
   const days = [{ date: "2026-07-21", tmin: 4, rain: 2, wind: 6 }, { date: "2026-07-22", tmin: -1, rain: 0, wind: 11 }];
   const wl = weatherLines({ hours, days }, "en").join(" ");
   yes("spraying: hours between calm and the limit, without rain", wl.includes("2 hours") && wl.includes("01:00") && SPRAY.max === 4.5);
-  yes("a calm hour warns of an inversion", wl.includes("inversion"));
+  yes("dead calm is named as a risk", wl.includes("dead calm"));
   yes("frost and strong wind days are named", wl.includes("07-22 (-1°)") && wl.includes("Strong wind"));
 
   const cold = weatherLines({ hours, days: [{ date: "2026-12-02", tmin: -23, rain: 0, wind: 11 }] }, "en").join(" ");
