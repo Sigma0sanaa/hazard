@@ -5,7 +5,7 @@ import { CLASSES, DUST_APP_URL, FIRE_APP_URL, FLOOD_APP_URL, GIBS, MONGOLIA_BBOX
 import { SOURCES } from "./sources.js";
 import { T } from "./i18n.js";
 import { U } from "./ui_text.js";
-import { firstDate, hasDay, initialBase, lastDay, makeLayer, newestImageDate, periodStart, tilesFailing, utcDate, versionAt } from "./gibs.js";
+import { firstDate, hasDay, initialBase, lastDay, makeLayer, newestImageDate, periodStart, thumbUrl, tilesFailing, utcDate, versionAt } from "./gibs.js";
 import { initTools } from "./tools.js";
 import { decode, loadCube, loadDaily, loadManifest } from "./dataset.js";
 import { dzudParts, inSeason, loadDzudDay } from "./dzud.js";
@@ -181,6 +181,7 @@ const ICON = {
   menu: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   settings: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="15" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
   back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m0 0 6-6m-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  layers: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 21 9l-9 5.5L3 9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M3 14l9 5.5 9-5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   fold: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 
@@ -227,7 +228,7 @@ function showSide() {
 function setMenu(open) {
   state.menuOpen = open;
   $("menu").hidden = !open;
-  if (open) $("dl-menu").hidden = true;
+  if (open) { $("dl-menu").hidden = true; closeBaseMenu(false); }
   renderRail();
 }
 
@@ -237,8 +238,42 @@ const gate = (key, next) => requireAuth($("gate"), key, next, { t });
 /** The download menu: the notice comes only when it opens, closing it asks nothing. */
 function toggleDownloads() {
   if (state.menuOpen) setMenu(false);
+  closeBaseMenu(false);
   if ($("dl-menu").hidden) gate("download", () => state.downloads.toggle());
   else state.downloads.toggle();
+}
+
+/** The map type picker: four cards, opened from the rail; it closes the right menu and the download menu, and they close it.
+ * Thumbnails are built only while it is open (one z5 tile each). */
+function closeBaseMenu(rail = true) {
+  const m = $("bm-menu");
+  if (m.hidden) return;
+  m.hidden = true;
+  m.replaceChildren();
+  if (rail) renderRail();
+}
+function toggleBaseMenu() {
+  const m = $("bm-menu");
+  if (!m.hidden) return closeBaseMenu();
+  if (state.menuOpen) setMenu(false);
+  $("dl-menu").hidden = true;
+  m.hidden = false;
+  renderBaseMenu();
+  renderRail();
+}
+function renderBaseMenu() {
+  const m = $("bm-menu");
+  if (m.hidden) return;
+  const on = GIBS.layers.find((l) => l.kind === "base" && !l.static && state.sat[l.key]?.on)?.key ?? "truecolor_terra";
+  const card = (key) => {
+    const def = GIBS.layers.find((l) => l.key === key);
+    const src = thumbUrl(def.static ? def : (versionAt(def, state.date) ?? def), state.date);
+    const b = el("button", { class: "bm-card", type: "button", "aria-pressed": String(Boolean(state.sat[key]?.on)),
+      onclick: async () => { await pickBase(key); renderSat(); renderBaseMenu(); } },
+      el("img", { loading: "lazy", alt: "", width: 64, height: 64, src }), el("span", { text: layerName("layer_" + key) }));
+    return b;
+  };
+  m.replaceChildren(el("p", { class: "cap sub", text: t("rail_basemap") }), el("div", { class: "bm-grid" }, ...[on, "topo", "osm", "s2cloudless"].map(card)));
 }
 
 /** On a narrow screen the settings cover the map, so they fold away while an area is drawn. */
@@ -260,6 +295,7 @@ function renderRail() {
     results && !state.sideOpen && button(ICON.settings, t("rail_settings"), () => setSide(true)),
     results && button(draw ? ICON.draw : ICON.move, t(draw ? "rail_draw" : "rail_move"), toggleDraw, draw ? "on" : ""),
     results && button("i", t("rail_method"), () => showMethods(state.hazard)),
+    button(ICON.layers, t("rail_basemap"), toggleBaseMenu, $("bm-menu").hidden ? "" : "on"),
     button(ICON.download, t("rail_download"), toggleDownloads),
     button(ICON.home, t("rail_home"), fitMongolia),
     button(t("lang"), t("lang"), () => { state.lang = state.lang === "mn" ? "en" : "mn"; store.set("hw.lang", state.lang); renderAllText(); state.sim3d?.refreshText(); state.cropPanel?.render(); }),
@@ -327,7 +363,7 @@ function renderSources() {
 }
 
 function renderAllText() {
-  renderStatic(); renderMenus(); renderLegend(); renderRail(); renderSat(); renderSoumList(); renderBorders(); renderDateFold();
+  renderStatic(); renderMenus(); renderLegend(); renderRail(); renderSat(); renderBaseMenu(); renderSoumList(); renderBorders(); renderDateFold();
   state.dateBar?.relabel();
   state.tools?.relabel();
   renderSelection();
@@ -485,6 +521,7 @@ async function setDate(d) {
   state.dustBox?.refresh(); // its day is the day picker's
   syncSat();
   renderDateFold();
+  renderBaseMenu();
   state.downloads?.refresh();
   if (!state.manifest || !state.hazard) return;
   const my = ++state.dayToken;
@@ -782,7 +819,7 @@ function wire() {
   $("veg-box").addEventListener("toggle", (e) => state.vegBox?.show(e.target.open));
   $("side-close").addEventListener("click", () => setSide(false));
   $("soon").addEventListener("click", hideSoon);
-  window.addEventListener("keydown", (e) => { if (e.key === "Escape") hideSoon(); });
+  window.addEventListener("keydown", (e) => { if (e.key === "Escape") { hideSoon(); closeBaseMenu(); } });
 }
 
 /** What the results need. The opening image does not wait for any of it. */

@@ -278,6 +278,13 @@ button { cursor: pointer; }
 
 .st-check { display: flex; gap: 6px; align-items: center; margin-top: 6px; font-size: 12px; }
 .dl-menu { position: fixed; z-index: 1100; right: 66px; top: 14px; width: 318px; max-height: calc(100vh - 28px); overflow: auto; border-radius: 12px; padding: 8px 10px; background: var(--glass-strong); scrollbar-width: thin; }
+.bm-menu { position: fixed; z-index: 1100; right: 66px; top: 14px; width: 190px; border-radius: 12px; padding: 8px 10px 10px; background: var(--glass-strong); }
+.stats-open .bm-menu { right: calc(var(--panel-w) + 78px); }
+.bm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.bm-card { display: grid; justify-items: center; gap: 4px; padding: 4px; border-radius: 8px; border: 2px solid transparent; background: none; color: inherit; font-size: 11px; line-height: 1.2; text-align: center; cursor: pointer; }
+.bm-card img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; background: rgba(255, 255, 255, .08); }
+.bm-card:hover { background: rgba(255, 255, 255, .08); }
+.bm-card[aria-pressed="true"] { border-color: var(--accent, #6cc4ff); }
 .stats-open .dl-menu { right: calc(var(--panel-w) + 78px); }
 /* the menu of the top-right button opens beside it, like the download menu */
 .menu-panel { position: fixed; z-index: 1100; right: 66px; top: 14px; width: 260px; max-height: calc(100vh - 28px); overflow: auto; border-radius: 16px; padding: 12px; background: var(--glass-strong); scrollbar-width: thin; }
@@ -384,6 +391,7 @@ table.kv tr.clk:hover { background: rgba(255, 255, 255, .08); }
   .side { max-height: calc(100dvh - 320px); } /* the day picker and the draw button below stay free */
   .hazbar { padding-left: 6px; }
   .dl-menu, .menu-panel { left: 14px; width: auto; }
+  .bm-menu { left: auto; width: 190px; }
   .spin-val { font-size: 14px; }
   .round { width: 30px; height: 30px; }
   .coords { display: none; }
