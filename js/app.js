@@ -5,7 +5,7 @@ import { CLASSES, DUST_APP_URL, FIRE_APP_URL, FLOOD_APP_URL, GIBS, MONGOLIA_BBOX
 import { SOURCES } from "./sources.js";
 import { T } from "./i18n.js";
 import { U } from "./ui_text.js";
-import { firstDate, hasDay, lastDay, makeLayer, newestImageDate, periodStart, utcDate, versionAt } from "./gibs.js";
+import { firstDate, hasDay, initialBase, lastDay, makeLayer, newestImageDate, periodStart, tilesFailing, utcDate, versionAt } from "./gibs.js";
 import { initTools } from "./tools.js";
 import { decode, loadCube, loadDaily, loadManifest } from "./dataset.js";
 import { dzudParts, inSeason, loadDzudDay } from "./dzud.js";
@@ -47,7 +47,7 @@ const state = {
   sel: null, selToken: 0, dayToken: 0, soums: null, soumQuery: "", sat: {}, showRisk: true,
   borders: { country: true, aimag: false, soum: false, water: false }, borderLayers: {}, borderData: {},
   dateFolded: store.get("hw.datefold") === "1",
-  imgNote: null, bootFallback: null, satToken: 0, // what the imagery itself needs to say about its date
+  imgNote: null, baseFail: null, bootFallback: null, satToken: 0, // what the imagery itself needs to say about its date
 };
 
 const t = (k) => U[state.lang][k] ?? U.mn[k] ?? k;
@@ -57,7 +57,10 @@ const classOf = (v) => classesNow().find((c) => v < c.max) ?? null;
 const classLabel = (key) => t("class_" + key);
 const dms = (v, pos, neg) => { const a = Math.abs(v), d = Math.floor(a), m = Math.floor((a - d) * 60); return `${d}° ${String(m).padStart(2, "0")}′ ${v >= 0 ? pos : neg}`; };
 
-function notice(text) { const n = $("notice"); n.hidden = !text; n.textContent = text ?? ""; }
+function notice(text, action) {
+  const n = $("notice"); n.hidden = !text; n.textContent = text ?? "";
+  if (text && action) n.append(" ", el("button", { type: "button", class: "linkish", text: action.label, onclick: action.run }));
+}
 
 /* ---------------------------------------------------------------- menus */
 function renderStatic() {
@@ -335,35 +338,49 @@ const showMethods = (h) => openMethods($("dlg"), h, { lang: state.lang, t, manif
 
 /* ------------------------------------------------------------ satellite */
 function initSatState() {
-  for (const l of GIBS.layers) state.sat[l.key] = { on: l.key === "truecolor_terra", layer: null, date: null };
+  const first = initialBase(store.get("hw.base"));
+  for (const l of GIBS.layers) state.sat[l.key] = { on: l.kind === "base" ? l.key === first : false, layer: null, date: null };
 }
 
 function applySat(key) {
   const def = versionAt(GIBS.layers.find((l) => l.key === key), state.date), st = state.sat[key];
   if (!st.on || !def) { st.layer?.remove(); return; }
-  if (!st.layer || st.date !== state.date) {
+  if (!st.layer || (!def.static && st.date !== state.date)) {
     st.layer?.remove();
     st.layer = makeLayer(window.L, def, state.date);
     st.date = state.date;
+    if (def.static) watchTiles(key, st.layer);
   }
   if (!state.map.hasLayer(st.layer)) st.layer.addTo(state.map);
 }
 
+/** A map server that is down answers every tile with an error: after enough of them, say so and offer MODIS. */
+function watchTiles(key, layer) {
+  const n = { loaded: 0, failed: 0 };
+  const check = () => { if (tilesFailing(n) && state.sat[key].on && state.baseFail !== key) { state.baseFail = key; updateNotice(); } };
+  layer.on("tileload", () => { n.loaded++; });
+  layer.on("tileerror", () => { n.failed++; check(); });
+}
+
 function setBase(key) {
+  if (state.baseFail !== key) state.baseFail = null;
   for (const l of GIBS.layers.filter((x) => x.kind === "base")) {
     const st = state.sat[l.key], want = l.key === key;
     if (want !== st.on) { st.on = want; if (!want) st.layer?.remove(); }
   }
   applySat(key);
+  updateNotice();
 }
 
 /** A satellite that has not passed yet today answers with black, so the choice opens on its newest full day; a product
  * published days later (MAIAC, 8-day) opens on its latest day. One date for the whole screen, so the picker moves too. */
 async function pickBase(key) {
   setBase(key);
+  store.set("hw.base", key);
   state.downloads?.refresh();
-  if (state.hazard) return;
   const def = GIBS.layers.find((l) => l.key === key);
+  if (def.static) return;
+  if (state.hazard) return;
   let d = state.date;
   if (def.steady) { if ((await hasDay(def, d)) === false) d = (await lastDay(def, d)) ?? d; }
   else if (d === utcDate(0)) d = await newestImageDate(def);
@@ -373,10 +390,13 @@ async function pickBase(key) {
 function renderSat() {
   const mk = (l) => {
     const st = state.sat[l.key], base = l.kind === "base", now = versionAt(l, state.date);
+    const small = l.static ? (l.res === "—" ? l.sensor : `${l.sensor} · ${l.res}`) : null;
     const input = el("input", { type: base ? "radio" : "checkbox", name: base ? "base" : null, checked: st.on, disabled: !now, onchange: (e) => { if (base) pickBase(l.key); else { st.on = e.target.checked; applySat(l.key); } } });
-    return el("label", { class: "check" + (now ? "" : " off") }, input, el("span", {}, layerName("layer_" + l.key), el("small", { text: now ? `${now.sensor} · ${now.res}` : t("sat_from").replace("{d}", firstDate(l)) }), el("span", { class: "sat-st", id: "sat-st-" + l.key })));
+    return el("label", { class: "check" + (now ? "" : " off") }, input, el("span", {}, layerName("layer_" + l.key), el("small", { text: small ?? (now ? `${now.sensor} · ${now.res}` : t("sat_from").replace("{d}", firstDate(l))) }), l.static ? "" : el("span", { class: "sat-st", id: "sat-st-" + l.key })));
   };
-  $("sat-base").replaceChildren(...GIBS.layers.filter((l) => l.kind === "base").map(mk), el("p", { class: "sat-hint", text: t("sat_seams") }));
+  const bases = GIBS.layers.filter((l) => l.kind === "base");
+  $("sat-base").replaceChildren(el("p", { class: "cap sub", text: t("sat_group_maps") }), ...bases.filter((l) => l.static).map(mk),
+    el("p", { class: "cap sub", text: t("sat_group_daily") }), ...bases.filter((l) => !l.static).map(mk), el("p", { class: "sat-hint", text: t("sat_seams") }));
   $("sat-overlay").replaceChildren(...GIBS.layers.filter((l) => l.kind === "overlay").map(mk));
   checkSat();
 }
@@ -409,7 +429,7 @@ async function runSatCheck() {
   if (token !== state.satToken) return;
   const base = GIBS.layers.find((l) => l.kind === "base" && state.sat[l.key].on);
   let note = notes[0] ?? (state.bootFallback === date ? t("img_fallback").replace("{d}", date) : null);
-  if (!note && base && !base.steady && date === utcDate(0) && (await newestImageDate(base)) !== date) note = t("img_partial");
+  if (!note && base && !base.static && !base.steady && date === utcDate(0) && (await newestImageDate(base)) !== date) note = t("img_partial");
   if (token !== state.satToken) return;
   state.imgNote = note;
   updateNotice();
@@ -445,7 +465,9 @@ function paint() {
 }
 
 function updateNotice() {
-  notice(hazardNote() ?? state.imgNote);
+  const hn = hazardNote();
+  if (hn || !state.baseFail) { notice(hn ?? state.imgNote); return; }
+  notice(t("bm_fail").replace("{s}", layerName("layer_" + state.baseFail)), { label: t("bm_back"), run: () => { pickBase("truecolor_terra"); renderSat(); } });
 }
 function hazardNote() {
   if (!state.hazard) return null;
