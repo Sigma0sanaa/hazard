@@ -1,5 +1,5 @@
 /* Field weather of the crop section (js/crop/weather.js): rain sums, the next three days, frozen ground. */
-import { frozenFrom, makeFrozenOn, summarize, weatherUrl } from "../js/crop/weather.js";
+import { fieldWeather, frozenFrom, localDay, makeFrozenOn, summarize, weatherUrl } from "../js/crop/weather.js";
 
 /** Open-Meteo-shaped answer: `days` daily values from `from`, and 24 hourly values a day. */
 function fake(from, rain, tmax, soilT, snow) {
@@ -32,6 +32,11 @@ export async function check() {
   near("topsoil moisture of today", s.soil0to7, 0.2, 1e-9);
   const holes = fake("2026-07-01", rain.map((v, k) => (k === 27 ? null : v)), tmax, Array(34).fill(15), Array(34).fill(0));
   yes("a missing day leaves that sum empty", summarize(holes, "2026-07-31").rain7 === null && summarize(holes, "2026-07-31").rain30 === null);
+
+  // the data are in Ulaanbaatar time: at 04:00 there (20:00 UTC the day before) "today" is already the new day
+  yes("local day in Ulaanbaatar", localDay(Date.parse("2026-07-30T20:00:00Z")) === "2026-07-31" && localDay(Date.parse("2026-07-31T15:59:00Z")) === "2026-07-31");
+  const early = await fieldWeather({ ring: [[50.1, 106.2], [50.11, 106.2], [50.11, 106.21]] }, Date.parse("2026-07-30T20:00:00Z"), async () => ({ ok: true, json: async () => j }));
+  near("early morning still has the 30-day sum", early.summary.rain30, 37, 1e-9);
 
   const winter = fake("2026-01-01", [0, 0, 0], [-10, 2, 3], [-1, 0.5, 4], [0, 0.02, 0]);
   yes("soil below 0 °C is frozen", frozenFrom(winter, "2026-01-01") === true);

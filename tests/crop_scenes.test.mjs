@@ -1,5 +1,5 @@
 /* Clear-scene choice and field statistics of the crop section (js/crop/scenes.js). */
-import { CLEAR_MIN, clearShare, fieldStats, latestClear, seasonSeries } from "../js/crop/scenes.js";
+import { CLEAR_MIN, ITEM_LIMIT, clearShare, fieldStats, latestClear, seasonPasses, seasonSeries } from "../js/crop/scenes.js";
 import { passes } from "../js/aoi/stac.js";
 import { createStore, memoryBackend } from "../js/crop/store.js";
 
@@ -52,6 +52,20 @@ export async function check() {
     meanOf: async () => { now++; most = Math.max(most, now); await new Promise((r) => setTimeout(r, 5)); now--; return { mean: 0.5 }; } };
   const par = await seasonSeries({ id: "f2" }, "ndvi", 2025, store, slow);
   yes("reads run side by side", most > 1 && par.length === 6);
+
+  // a field on the corner of four tiles has about 420 items a season: the search must not stop at 200
+  let asked = 0;
+  const sq = { id: "f3", ring: [[49.05, 105.1], [49.09, 105.1], [49.09, 105.16], [49.05, 105.16]] };
+  const item = (t) => ({ properties: { datetime: t } });
+  const ioP = (failOn) => ({
+    search: async (_c, _b, _f, _t, limit) => { asked = limit; return [item("2025-05-01T04:00:00Z"), item("2025-05-06T04:00:00Z"), item("2025-05-11T04:00:00Z")]; },
+    shareOf: async (p) => { if (p.t0 === Date.parse(failOn)) throw new Error("502 data API"); return 0.9; },
+  });
+  const ps1 = await seasonPasses(sq, 2025, Date.parse("2025-12-01T00:00:00Z"), store, ioP("2025-05-06T04:00:00Z"));
+  yes("the season search asks for every item", asked >= ITEM_LIMIT && ITEM_LIMIT >= 2000);
+  yes("one failed pass leaves the others judged", ps1.length === 3 && ps1[0].share === 0.9 && ps1[1].share === null && ps1[2].share === 0.9);
+  const ps2 = await seasonPasses(sq, 2025, Date.parse("2025-12-01T00:00:00Z"), store, ioP("none"));
+  yes("the failed pass is judged again next time", ps2[1].share === 0.9);
   return out;
 }
 

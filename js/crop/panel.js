@@ -14,6 +14,7 @@ import { fieldWeather, makeFrozenOn } from "./weather.js";
 import { loadSoil, soilOfField, textureOf, topWaterMm } from "./soil.js";
 import { PALETTES, paint, scaleFor, toCanvas } from "./colors.js";
 import { initPolyDraw, locate } from "./draw.js";
+import { createGuard } from "./guard.js";
 
 const DAY = 86400000;
 const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -31,25 +32,48 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   const outlines = L.layerGroup(), overlay = L.layerGroup();
   const draw = initPolyDraw(map, { onDone: (ring) => { st.ring = ring; st.view = "form"; render(); }, onCancel: () => { st.view = "list"; render(); } });
   const current = () => st.fields.find((f) => f.id === st.id) ?? null;
+  const guard = createGuard(() => [st.id, st.tab, st.indexId]);
+  const summaries = new Map(); // field id -> { ix, mean, date, delta } of the last view, for the list
   const say = (m) => { st.msg = m; render(); };
 
-  async function reload() { st.fields = await store.list(); drawOutlines(); }
+  async function reload() {
+    st.fields = await store.list();
+    for (const f of st.fields) if (!summaries.has(f.id)) { const v = await store.cacheGet(`${f.id}:summary`); if (v) summaries.set(f.id, v); }
+    drawOutlines();
+  }
+
+  /** What the list says about a field: the index mean of its latest clear image, the change, the date. */
+  async function saveSummary() {
+    const f = current(), r = st.raster;
+    if (!f || !r || !st.latest) return;
+    const s = fieldStats(r.values, r.mask);
+    if (!s) return;
+    const prev = (st.series ?? []).filter((q) => q.date < st.latest.date).pop();
+    const v = { ix: st.indexId, mean: s.mean, date: st.latest.date, delta: prev ? s.mean - prev.mean : null };
+    summaries.set(f.id, v);
+    await store.cachePut(`${f.id}:summary`, v);
+  }
 
   function drawOutlines() {
     outlines.clearLayers();
     for (const f of st.fields) {
       const on = f.id === st.id;
       L.polygon(f.ring, { color: on ? "#ffeb3b" : "#ffffff", weight: on ? 2.5 : 1.5, fill: !on, fillOpacity: 0.05 })
-        .on("click", () => openField(f.id)).bindTooltip(f.name).addTo(outlines);
+        .on("click", () => { if (!draw.active()) openField(f.id); }).bindTooltip(f.name).addTo(outlines); // while drawing, the tap is a corner
     }
   }
 
   /* ---------------------------------------------------------------- list */
   function listView() {
     const t = T();
-    const items = st.fields.map((f) => el("li", {},
-      el("button", { type: "button", class: "crop-item", onclick: () => openField(f.id) },
-        el("b", { text: f.name }), el("span", { text: `${t.crops[f.crop] ?? f.crop} · ${Math.round(fieldHa(f))} ${t.ha}` }))));
+    const items = st.fields.map((f) => {
+      const v = summaries.get(f.id), ix = v && indexById(v.ix);
+      const age = v ? Math.round((Date.now() - Date.parse(v.date)) / DAY) : null;
+      return el("li", {},
+        el("button", { type: "button", class: "crop-item", onclick: () => openField(f.id) },
+          el("b", { text: f.name }), el("span", { text: `${t.crops[f.crop] ?? f.crop} · ${Math.round(fieldHa(f))} ${t.ha}` }),
+          v ? el("span", { text: `${ix.name[getLang()] ?? ix.name.mn} ${fmt(v.mean)}${v.delta === null ? "" : ` ${v.delta < 0 ? "▼" : "▲"}${fmt(Math.abs(v.delta))}`} · ${v.date} (${age < 1 ? t.today : fill(t.ago, { d: age })})` }) : null));
+    });
     return [
       el("h3", { text: t.title }),
       st.fields.length ? el("ol", { class: "crop-list" }, ...items) : el("p", { class: "note", text: t.empty }),
@@ -151,20 +175,21 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     map.fitBounds([[b.s, b.w], [b.n, b.e]], { padding: [40, 40] });
     render();
     const token = ++st.token, year = seasonYear(day);
-    const guard = (fn) => async (...a) => { if (token === st.token) return fn(...a); };
+    const same = (fn) => async (...a) => { if (token === st.token) return fn(...a); };
     // weather and soil need no image; the season curve loads behind the first picture, without covering the screen
-    fieldWeather(f).then(guard((w) => { st.weather = w.summary; render(); })).catch(() => {});
-    soilFor(f).then(guard((s) => { st.soilInfo = s; render(); })).catch(() => {});
+    fieldWeather(f).then(same((w) => { st.weather = w.summary; render(); })).catch(() => {});
+    soilFor(f).then(same((s) => { st.soilInfo = s; render(); })).catch(() => {});
     busy(true);
     try {
       st.passes = await seasonPasses(f, year, Date.now(), store);
       if (token !== st.token) return;
       st.latest = latestClear(st.passes);
       render();
-      await showIndex(token);
+      if (st.tab === "change") showChange(); // the tab was tapped before the passes were known
+      await showIndex();
     } catch (e) { if (token === st.token) say(T().failed + e.message); }
     finally { busy(false); }
-    seasonSeries(f, st.indexId, year, store).then(guard((s) => { st.series = s; render(); })).catch((e) => { if (token === st.token) say(T().failed + e.message); });
+    seasonSeries(f, st.indexId, year, store).then(same((s) => { st.series = s; render(); saveSummary(); })).catch((e) => { if (token === st.token) say(T().failed + e.message); });
   }
 
   async function soilFor(f) {
@@ -172,15 +197,20 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     return st.soil ? soilOfField(st.soil, f, makeGrid(fieldBox(f), 20)) : null;
   }
 
-  async function showIndex(token = st.token) {
-    overlay.clearLayers();
-    const f = current();
+  async function showIndex() {
+    const f = current(), ok = guard.ticket("raster", ["id", "ix"]);
     if (!st.latest) { render(); return; }
     const r = await indexRaster(f, st.latest, st.indexId);
-    if (token !== st.token) return;
+    if (!ok()) return;
     st.raster = r;
-    paintRaster(r.values, r.grid, r.mask, paletteOf(st.indexId), scaleFor(st.scale, r.values, r.mask, indexById(st.indexId).range));
+    if (st.tab === "index") repaintIndex();
     render();
+    saveSummary();
+  }
+  function repaintIndex() {
+    const r = st.raster;
+    if (r) paintRaster(r.values, r.grid, r.mask, paletteOf(st.indexId), scaleFor(st.scale, r.values, r.mask, indexById(st.indexId).range));
+    else overlay.clearLayers();
   }
 
   function paintRaster(values, g, mask, palette, { lo, hi }) {
@@ -191,38 +221,44 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   }
 
   async function setIndex(id) {
-    st.indexId = id; st.series = null; st.past = null; render();
-    const f = current(), token = st.token;
+    st.indexId = id; st.series = null; st.past = null; st.raster = null; st.change = null; render();
+    const f = current(), ok = guard.ticket("series", ["id", "ix"]);
+    if (st.tab === "change") showChange();
     busy(true);
-    try { await showIndex(token); } catch (e) { say(T().failed + e.message); } finally { busy(false); }
-    seasonSeries(f, id, seasonYear(iso(Date.now())), store).then((s) => { if (token === st.token && st.indexId === id) { st.series = s; render(); } }).catch((e) => say(T().failed + e.message));
+    try { await showIndex(); } catch (e) { say(T().failed + e.message); } finally { busy(false); }
+    seasonSeries(f, id, seasonYear(iso(Date.now())), store).then((s) => { if (ok()) { st.series = s; render(); saveSummary(); } }).catch((e) => { if (ok()) say(T().failed + e.message); });
   }
 
   async function setTab(tab) {
     st.tab = tab; render();
-    const f = current(), token = st.token;
-    if (tab === "index") { if (st.raster) paintRaster(st.raster.values, st.raster.grid, st.raster.mask, paletteOf(st.indexId), scaleFor(st.scale, st.raster.values, st.raster.mask, indexById(st.indexId).range)); return; }
-    if (tab === "change") return showChange(token);
+    const f = current();
+    if (tab === "index") { repaintIndex(); return; }
+    if (tab === "change") return showChange();
     if (tab === "wet") {
+      const ok = guard.ticket("wet", ["id", "tab"]);
+      st.wet = null; overlay.clearLayers(); render();
       busy(true);
       try {
-        st.wet = await wetnessFor(f, Date.now(), makeFrozenOn(f));
-        if (token !== st.token || st.tab !== "wet") return;
-        if (st.wet.values) paintRaster(st.wet.values, st.wet.grid, st.wet.mask, PALETTES.water, { lo: 0, hi: 100 }); else overlay.clearLayers();
+        const w = await wetnessFor(f, Date.now(), makeFrozenOn(f));
+        if (!ok()) return;
+        st.wet = w;
+        if (w.values) paintRaster(w.values, w.grid, w.mask, PALETTES.water, { lo: 0, hi: 100 });
         render();
-      } catch (e) { say(T().failed + e.message); } finally { busy(false); }
+      } catch (e) { if (ok()) say(T().failed + e.message); } finally { busy(false); }
     }
     if (tab === "3d" && open3d && st.latest) open3d(f, st.latest, st.indexId);
   }
 
-  async function showChange(token) {
-    const f = current();
+  async function showChange() {
+    const f = current(), ok = guard.ticket("change");
+    overlay.clearLayers();
+    if (!st.passes) { st.change = null; render(); return; } // asked again once the season's passes are known
     const clear = (st.passes ?? []).filter((p) => p.share !== null && p.share >= CLEAR_MIN).sort((a, b) => (a.date < b.date ? 1 : -1));
     if (clear.length < 2) { st.change = { none: true }; overlay.clearLayers(); render(); return; }
     busy(true);
     try {
       const [a, b] = await Promise.all([indexRaster(f, clear[0], st.indexId), indexRaster(f, clear[1], st.indexId)]);
-      if (token !== st.token || st.tab !== "change") return;
+      if (!ok()) return;
       const d = a.values.map((v, i) => v - b.values[i]);
       const s = fieldStats(d, a.mask), half = s ? Math.max(Math.abs(s.p10), Math.abs(s.p90), 0.02) : 0.1;
       st.change = { prev: clear[1].date, stats: s };
@@ -232,16 +268,16 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   }
 
   async function loadPast() {
-    const f = current(), year = seasonYear(iso(Date.now())), token = st.token;
-    st.past = [];
+    const f = current(), year = seasonYear(iso(Date.now())), ok = guard.ticket("past", ["id", "ix"]), past = [];
+    st.past = past;
     try {
       for (let y = year - 1; y >= FIRST_YEAR; y--) {
         const s = await seasonSeries(f, st.indexId, y, store);
-        if (token !== st.token) return;
-        st.past.push({ year: y, series: s });
+        if (!ok()) return;
+        past.push({ year: y, series: s });
         render();
       }
-    } catch (e) { say(T().failed + e.message); }
+    } catch (e) { if (ok()) say(T().failed + e.message); }
   }
 
   function chart() {

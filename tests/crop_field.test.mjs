@@ -47,7 +47,8 @@ export function check() {
   const r2 = fromGeoJSON(multi);
   yes("a MultiPolygon becomes two fields", r2.fields.length === 2 && r2.errors.length === 0);
   const holed = { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [ll(square(50.1, 106.2, 1)), ll(square(50.102, 106.202, 0.1))] } };
-  yes("a hole is dropped, the outer ring kept", fromGeoJSON(holed).fields.length === 1);
+  const rh = fromGeoJSON(holed);
+  yes("a hole is dropped, the outer ring kept, and the user told", rh.fields.length === 1 && rh.errors.includes("holes_dropped"));
   yes("a point is refused", fromGeoJSON({ type: "Feature", geometry: { type: "Point", coordinates: [106, 50] } }).errors.includes("no_polygon"));
 
   const kml = `<?xml version="1.0"?><kml><Document><Placemark><name>КМЛ талбай</name><Polygon><outerBoundaryIs><LinearRing><coordinates>

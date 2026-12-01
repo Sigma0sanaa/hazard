@@ -12,7 +12,10 @@ export const SEASON = { from: "04-01", to: "10-31" };
 const COARSE_M = 60;            // the clear share is judged on a 60 m grid: SCL itself is 20 m, and the field is small
 
 const SCL_QUERY = { assets: "SCL", rescale: "0,255" };
-const PARALLEL = 6;      // requests to the data API at once
+const PARALLEL = 6;
+/** Items a season search may return: a field on the corner of four tiles has about 420 a season (the search's default
+ * of 200 kept only August to October there, newest first). */
+export const ITEM_LIMIT = 2000;      // requests to the data API at once
 const SERIES_M = 20;     // the season curve is a field mean: 20 m pixels give the same mean for a quarter of the bytes
 
 /** fn over `list`, at most `n` at a time; results in the order of `list`. */
@@ -62,17 +65,24 @@ async function sclOn(g, items) {
 
 /** The season's Sentinel-2 passes over the field with their clear share, oldest first. Shares already judged are kept
  * in `store` (key `<field id>:scl:<year>`) so a pass is judged once. */
-export async function seasonPasses(field, year, now = Date.now(), store = null) {
+export async function seasonPasses(field, year, now = Date.now(), store = null, io = null) {
   const today = iso(now), to = `${year}-${SEASON.to}` < today ? `${year}-${SEASON.to}` : today, from = `${year}-${SEASON.from}`;
   if (to < from) return [];
   const box = fieldBox(field);
-  const items = await search("sentinel-2-l2a", box, from, to);
+  const items = await (io?.search ?? search)("sentinel-2-l2a", box, from, to, ITEM_LIMIT);
   const key = `${field.id}:scl:${year}`, known = (await store?.cacheGet(key)) ?? {};
   const cg = makeGrid(box, COARSE_M), cm = fieldMask(field, cg);
-  const ps = passes(items);
-  await mapLimit(ps, PARALLEL, async (p) => { const date = iso(p.t0); if (!(date in known)) known[date] = clearShare(await sclOn(cg, p.items), cm); });
+  const shareOf = io?.shareOf ?? (async (p) => clearShare(await sclOn(cg, p.items), cm));
+  const ps = passes(items), fresh = {};
+  // a pass whose request fails stays unjudged (null) and is not cached, so the next opening tries it again
+  await mapLimit(ps, PARALLEL, async (p) => {
+    const date = iso(p.t0);
+    if (date in known) return;
+    try { fresh[date] = await shareOf(p); } catch { fresh[date] = undefined; }
+  });
+  for (const [d, v] of Object.entries(fresh)) if (v !== undefined) known[d] = v;
   await store?.cachePut(key, known);
-  return ps.map((p) => ({ date: iso(p.t0), items: p.items, share: known[iso(p.t0)] }));
+  return ps.map((p) => ({ date: iso(p.t0), items: p.items, share: known[iso(p.t0)] ?? null }));
 }
 
 /** Index `id` of one pass on the field's grid; pixels outside the field or under cloud are NaN. */

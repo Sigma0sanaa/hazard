@@ -10,6 +10,9 @@ const HOURLY = "soil_temperature_0_to_7cm,snow_depth,soil_moisture_0_to_7cm";
 const COLD_MONTHS = new Set([11, 12, 1, 2, 3]);
 const RECENT_DAYS = 90; // the forecast API keeps up to 92 past days; older days come from the ERA5 archive
 
+/** The day of `ms` in Ulaanbaatar ("YYYY-MM-DD"): Open-Meteo answers in that time zone. */
+export const localDay = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+
 const centre = (field) => { const b = fieldBox(field); return { lat: (b.s + b.n) / 2, lon: (b.w + b.e) / 2 }; };
 const pt = (p) => ({ latitude: p.lat.toFixed(4), longitude: p.lon.toFixed(4) });
 
@@ -51,7 +54,7 @@ export async function fieldWeather(field, now = Date.now(), fetchFn = fetch) {
   const r = await fetchFn(weatherUrl(centre(field)));
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`Open-Meteo ${r.status}${j.reason ? ": " + j.reason : ""}`);
-  return { summary: summarize(j, iso(now)), raw: j };
+  return { summary: summarize(j, localDay(now)), raw: j };
 }
 
 /** `async (date) => boolean` for the radar: each of the two requests (recent days, archive year) is made once, when

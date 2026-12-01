@@ -61,7 +61,8 @@ export function toGeoJSON(fields) {
 const isLonLat = (ring) => ring.every((p) => Array.isArray(p) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90);
 
 /** Fields from parsed GeoJSON: a Feature, FeatureCollection or bare geometry. Holes are dropped; each part of a
- * MultiPolygon becomes its own field. Errors: "not_wgs84" (projected numbers), "no_polygon", or a checkRing reason. */
+ * MultiPolygon becomes its own field. Errors: "not_wgs84" (projected numbers), "no_polygon", a checkRing reason, or the
+ * warning "holes_dropped" (the field is still read). */
 export function fromGeoJSON(obj) {
   const fields = [], errors = [];
   const feats = obj?.type === "FeatureCollection" ? obj.features ?? [] : obj?.type === "Feature" ? [obj] : [{ type: "Feature", properties: {}, geometry: obj }];
@@ -72,6 +73,7 @@ export function fromGeoJSON(obj) {
     polys.forEach((poly, k) => {
       const outer = poly?.[0];
       if (!Array.isArray(outer) || !isLonLat(outer)) { errors.push("not_wgs84"); return; }
+      if (poly.length > 1) errors.push("holes_dropped"); // a pond or yard cut out of the field counts as field again
       const ring = open(outer.map(([lo, la]) => [la, lo]));
       const why = checkRing(ring);
       if (why) { errors.push(why); return; }
