@@ -57,7 +57,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     const s = fieldStats(r.values, r.mask);
     if (!s) return;
     const prev = (st.series ?? []).filter((q) => q.date < st.latest.date).pop();
-    const v = { ix: st.indexId, mean: s.mean, date: st.latest.date, delta: prev ? s.mean - prev.mean : null };
+    const v = { ix: st.indexId, mean: s.mean, date: st.latest.date, delta: prev && Number.isFinite(prev.mean) ? s.mean - prev.mean : null };
     summaries.set(f.id, v);
     await store.cachePut(`${f.id}:summary`, v);
   }
@@ -75,7 +75,8 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   function listView() {
     const t = T();
     const items = st.fields.map((f) => {
-      const v = summaries.get(f.id), ix = v && indexById(v.ix);
+      const raw = summaries.get(f.id), ok = raw && Number.isFinite(raw.mean) && indexById(raw.ix);
+      const v = ok ? { ...raw, delta: Number.isFinite(raw.delta) ? raw.delta : null } : null, ix = v && indexById(v.ix); // an older summary may hold ±Infinity
       const age = v ? Math.round((Date.now() - Date.parse(v.date)) / DAY) : null;
       return el("li", {},
         el("button", { type: "button", class: "crop-item", onclick: () => openField(f.id) },
@@ -339,7 +340,7 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     const s = fieldStats(r.values, r.mask);
     const clear = (st.passes ?? []).filter((p) => p.share !== null && p.share >= CLEAR_MIN && p.date < st.latest.date).pop();
     const prevMean = clear && st.series ? st.series.find((q) => q.date === clear.date)?.mean : null;
-    const delta = s && prevMean !== null && prevMean !== undefined ? s.mean - prevMean : null;
+    const delta = s && Number.isFinite(prevMean) ? s.mean - prevMean : null;
     return el("dl", { class: "crop-dl" },
       el("dt", { text: t.mean }), el("dd", {}, el("b", { text: fmt(s?.mean) }), delta === null ? "" : ` ${delta < 0 ? "▼" : "▲"}${fmt(Math.abs(delta))} ${fill(t.vs_prev, { d: clear.date })}`),
       el("dt", { text: t.median }), el("dd", { text: fmt(s?.median) }),
