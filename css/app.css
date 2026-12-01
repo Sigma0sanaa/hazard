@@ -490,12 +490,13 @@ table.kv tr.clk:hover { background: rgba(255, 255, 255, .08); }
 .intro-veil { position: absolute; inset: 0; background: #0b0f13; }
 .intro-border { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .intro-border path { fill: none; stroke: #fff; stroke-opacity: .85; stroke-width: 1.6; stroke-linejoin: round; vector-effect: non-scaling-stroke;
-  stroke-dasharray: 1 1; stroke-dashoffset: 1; filter: drop-shadow(0 0 4px rgba(184, 150, 90, .9)); }
+  stroke-dasharray: 1 1; stroke-dashoffset: 1; }
+.intro-border path.glow { stroke: #B8965A; stroke-opacity: .32; stroke-width: 6; } /* a blur filter here made phones stutter */
 .intro.play .intro-border path { animation: intro-draw 1.45s cubic-bezier(.5, 0, .3, 1) .15s both; }
 .intro-mark { position: absolute; left: 50%; top: 50%; width: min(16vmin, 104px); transform: translate(-50%, -50%); }
 .intro-mark .mark-draw { display: block; width: 100%; height: auto; color: #fff; }
 .intro-mark .bl-sat [pathLength] { stroke-dasharray: none; } /* the satellite is whole from the start (some Safari versions ignore pathLength on rect and line) */
-.intro.play .intro-mark .mark-draw { animation: intro-fly 1.7s cubic-bezier(.2, .55, .15, 1) both; will-change: transform; }
+.intro.play .intro-mark .mark-draw { animation: intro-fly 1.7s cubic-bezier(.2, .55, .15, 1) both; }
 .intro.play .bl-s { animation: intro-s 1.4s cubic-bezier(.3, 0, .3, 1) both; }
 .intro.play .bl-a { animation: intro-a 1.1s cubic-bezier(.45, 0, .25, 1) .15s both, intro-show .01s linear .15s both; }
 .intro.play .bl-a2 { animation-delay: .25s, .25s; }

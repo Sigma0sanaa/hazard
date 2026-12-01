@@ -15,6 +15,7 @@ const SHOW_MS = 2000; // the mark has settled and the border is drawn
 const CALM_MS = 700; // the same with reduced motion: the mark and the border stand still
 const MAX_WAIT_MS = 4500; // after this the veil lifts even if the map is not there yet (slow phone, failed script)
 const LIFT_MS = 600; // the veil fading out (css/app.css)
+const VEIL = "#0b0f13"; // the veil's colour (css/app.css .intro-veil)
 
 const toMerc = (lon, lat) => { const r = (lat * Math.PI) / 180; return [(lon + 180) / 360, (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2]; };
 
@@ -65,6 +66,15 @@ const mapThere = new Promise((res) => { mapReady = res; });
 /** Called by the app once the map is on the page: the veil may lift. */
 export function introMapReady() { mapReady(); }
 
+let drawn = () => {};
+/**
+ * Resolves once the mark has finished drawing itself (at once when there is no opening). The app starts after it: its start-up
+ * is one long piece of work (hundreds of ms on a phone) that froze the drawing, which runs on the same thread, half way.
+ * The veil hides the page until then anyway.
+ */
+export const introDrawn = new Promise((res) => { drawn = res; });
+const DRAW_MS = 1700; // the mark's flight and drawing (css/app.css intro-fly)
+
 function start(root) {
   const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const veil = document.createElement("div");
@@ -72,19 +82,24 @@ function start(root) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("class", "intro-border");
   svg.setAttribute("aria-hidden", "true");
+  // the border and, under it, a wider faint gold line as its glow (a blur filter cost too much on phones)
+  const glow = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  glow.setAttribute("class", "glow");
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("pathLength", "1");
-  svg.append(path);
+  for (const q of [glow, path]) q.setAttribute("pathLength", "1");
+  svg.append(glow, path);
   const mark = document.createElement("div");
   mark.className = "intro-mark";
-  mark.append(drawingMark());
+  mark.append(drawingMark({ halo: VEIL })); // no mask: drawn again at every frame, a mask made phones stutter
 
   // the mark and the border follow the window (a phone turned, the address bar folding away)
   const place = () => {
     const v = firstView(document.documentElement.clientWidth || innerWidth, document.documentElement.clientHeight || innerHeight);
     const [x, y] = v.at(...INTRO_CENTER);
     Object.assign(mark.style, { left: `${x}px`, top: `${y}px` });
-    path.setAttribute("d", "M" + INTRO_RING.map(([lon, lat]) => v.at(lat, lon).map((c) => c.toFixed(1)).join(" ")).join("L") + "Z");
+    const d = "M" + INTRO_RING.map(([lon, lat]) => v.at(lat, lon).map((c) => c.toFixed(1)).join(" ")).join("L") + "Z";
+    path.setAttribute("d", d);
+    glow.setAttribute("d", d);
   };
   place();
   root.replaceChildren(veil, svg, mark);
@@ -99,10 +114,11 @@ function start(root) {
     removeEventListener("keydown", skip, true);
     setTimeout(() => { removeEventListener("resize", place); root.remove(); }, fast ? 260 : LIFT_MS + 50);
   };
-  function skip() { lift(true); }
+  function skip() { drawn(); lift(true); }
   root.addEventListener("pointerdown", skip);
   addEventListener("keydown", skip, true);
 
+  setTimeout(drawn, calm ? 0 : DRAW_MS);
   const shown = new Promise((res) => setTimeout(res, calm ? CALM_MS : SHOW_MS));
   const waited = new Promise((res) => setTimeout(res, MAX_WAIT_MS));
   Promise.race([Promise.all([shown, mapThere]), waited]).then(() => lift(false));
@@ -110,5 +126,6 @@ function start(root) {
 
 if (typeof document !== "undefined") {
   const root = document.getElementById("intro");
-  if (root) { try { start(root); } catch (e) { console.error(e); root.remove(); } }
-}
+  if (root) { try { start(root); } catch (e) { console.error(e); root.remove(); drawn(); } }
+  else drawn();
+} else drawn();

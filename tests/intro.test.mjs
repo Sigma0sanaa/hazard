@@ -56,3 +56,21 @@ test("the veil lifts alone if the opening's script never runs", () => {
   assert.match(css, /\.intro \{[^}]*animation: intro-out [^}]*\}/);
   assert.match(css, /prefers-reduced-motion: reduce\) \{\s*\.intro/);
 });
+
+// Phones stuttered and flickered (2026-12-01): the opening repainted, at every frame, a mask over the mark scaled up 11 times and
+// a blurred full-screen border, and the app's start-up (hundreds of ms on a phone) froze the drawing half way.
+test("the opening draws nothing that is costly at every frame", async () => {
+  const { markSvg } = await import("../js/logo.js");
+  const halo = markSvg({ id: "m", halo: "#0b0f13" });
+  assert.ok(!halo.includes("mask"), "the gap is painted, not masked");
+  assert.match(halo, /class="bl-a"[^]*class="bl-halo"[^]*class="bl-s"/, "the A, then the gap, then the S over it");
+  assert.ok(markSvg({ id: "m" }).includes('mask="url(#m)"'), "the small marks keep their mask");
+  assert.match(read("js/intro.js"), /drawingMark\(\{ halo: VEIL \}\)/);
+  const css = read("css/app.css"), intro = css.slice(css.indexOf("/* the opening (js/intro.js)"), css.indexOf("@keyframes intro-fly"));
+  assert.ok(!/filter:|will-change/.test(intro), "no filter and no will-change on the opening");
+});
+
+test("the app starts after the mark has drawn itself", () => {
+  assert.match(read("js/app.js"), /^introDrawn\.then\(boot\);/m);
+  assert.ok(!/^boot\(\);/m.test(read("js/app.js")));
+});

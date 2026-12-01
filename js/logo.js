@@ -11,16 +11,31 @@ let made = 0;
 /**
  * A new mark. `since` (a performance.now() time) keeps the drawing where it was when a panel draws itself again;
  * without it the drawing starts from the beginning. It moves only inside `.busy.on` or with the class `go`.
+ * `halo` (a colour): the gap where the S crosses the A is painted in that colour behind the S instead of cut out with a mask.
+ * It looks the same on a plain background of that colour and costs far less to draw while the mark is scaled up (the opening,
+ * js/intro.js): a mask is drawn again in full, off screen, at every frame.
  */
-export function drawingMark({ since = null, go = false } = {}) {
-  const gap = "mark-gap-" + ++made; // the white space where the S crosses the A; one id per mark
+export function drawingMark({ since = null, go = false, halo = null } = {}) {
   const box = document.createElement("div");
-  box.innerHTML = `<svg class="mark-draw${go ? " go" : ""}" viewBox="30.8 32.6 464.4 515.5" aria-hidden="true" focusable="false">
-<defs><mask id="${gap}" maskUnits="userSpaceOnUse" x="0" y="0" width="520" height="560"><rect width="520" height="560" fill="#fff"/><path d="${S}" fill="#000" stroke="#000" stroke-width="15" stroke-linejoin="round"/></mask></defs>
-<g class="bl-ink" fill="currentColor" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round">
-<path class="bl-a" pathLength="1" mask="url(#${gap})" d="${A1}"/><path class="bl-a bl-a2" pathLength="1" mask="url(#${gap})" d="${A2}"/><path class="bl-s" pathLength="1" d="${S}"/>
-</g>${SAT}</svg>`;
+  box.innerHTML = markSvg({ id: "mark-gap-" + ++made, go, halo });
   const n = box.firstElementChild;
   if (since != null) n.style.setProperty("--bl-delay", `${-((performance.now() - since) % 3200)}ms`);
   return n;
+}
+
+/** The mark's SVG markup (see drawingMark). `id` names the mask of the gap; one per mark on a page. */
+export function markSvg({ id, go = false, halo = null }) {
+  const ink = '<g class="bl-ink" fill="currentColor" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round">';
+  const head = `<svg class="mark-draw${go ? " go" : ""}" viewBox="30.8 32.6 464.4 515.5" aria-hidden="true" focusable="false">`;
+  if (halo) {
+    return `${head}
+${ink}<path class="bl-a" pathLength="1" d="${A1}"/><path class="bl-a bl-a2" pathLength="1" d="${A2}"/></g>
+<path class="bl-halo" d="${S}" fill="${halo}" stroke="${halo}" stroke-width="15" stroke-linejoin="round"/>
+${ink}<path class="bl-s" pathLength="1" d="${S}"/></g>${SAT}</svg>`;
+  }
+  return `${head}
+<defs><mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" width="520" height="560"><rect width="520" height="560" fill="#fff"/><path d="${S}" fill="#000" stroke="#000" stroke-width="15" stroke-linejoin="round"/></mask></defs>
+${ink}
+<path class="bl-a" pathLength="1" mask="url(#${id})" d="${A1}"/><path class="bl-a bl-a2" pathLength="1" mask="url(#${id})" d="${A2}"/><path class="bl-s" pathLength="1" d="${S}"/>
+</g>${SAT}</svg>`;
 }

@@ -32,7 +32,7 @@ import { createViewer } from "./aoi/viewer.js";
 import { createSim3d, LIMITS as LIMITS_3D } from "./sim3d/panel.js";
 import { drawingMark } from "./logo.js";
 import { requireAuth } from "./gate.js";
-import { firstViewPadding, introMapReady } from "./intro.js";
+import { firstViewPadding, introDrawn, introMapReady } from "./intro.js";
 import { initInstall, renderInstall, inAppWindow, onAppWindowChange } from "./install.js";
 
 const $ = (id) => document.getElementById(id);
@@ -970,5 +970,5 @@ async function boot() {
   await state.ready;
 }
 
-boot();
+introDrawn.then(boot); // after the opening has drawn its mark: the start-up would freeze the drawing on a phone (js/intro.js)
 try { sessionStorage.removeItem("hw.reloaded"); } catch { /* ignore */ }
