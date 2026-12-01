@@ -103,8 +103,7 @@ function renderMenus() {
   const mark = (h) => { const s = el("span", { class: "ico", "aria-hidden": "true" }); s.innerHTML = HAZARD_ICON[h]; return s; };
   $("hazards").replaceChildren(
     ...HAZARDS.map((h) => el("div", { class: "hz" + (state.hazard === h ? " on" : "") },
-      el("button", { class: "pick", type: "button", "aria-pressed": String(state.hazard === h), onclick: () => setHazard(h) }, mark(h), el("span", { text: t(h) })),
-      el("button", { class: "info", type: "button", title: `${t(h)}: ${t("method_of")}`, "aria-label": `${t(h)}: ${t("method_of")}`, text: "i", onclick: () => showMethods(h) }))),
+      el("button", { class: "pick", type: "button", "aria-pressed": String(state.hazard === h), onclick: () => setHazard(h) }, mark(h), el("span", { text: t(h) })))),
     el("span", { class: "hz-sep", "aria-hidden": "true" }),
     el("div", { class: "hz" + (state.crop ? " on" : "") },
       el("button", { class: "pick", type: "button", "aria-pressed": String(Boolean(state.crop)), onclick: () => (state.crop ? toggleCrop() : gate("crop", toggleCrop)) }, mark("crop"), el("span", { text: t("hz_crop") }))),
