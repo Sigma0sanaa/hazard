@@ -43,7 +43,8 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
   const baseLayer = () => versionAt(GIBS.layers.find((l) => l.kind === "base" && state.sat[l.key].on), state.date);
   const stamp = () => state.date.replaceAll("-", "");
   // An 8-day composite is not one day's image: its labels name the whole period.
-  const imgDate = () => { const b = baseLayer(); if (!b?.period) return state.date; const a = periodStart(b, state.date); return `${a}…${addDays(a, b.period - 1)}`; };
+  // A file describes the map it shows: `b` is the base actually drawn (MODIS Terra when a static map could not be read).
+  const imgDate = (b = baseLayer()) => { if (b.static) return b.when ?? "—"; if (!b?.period) return state.date; const a = periodStart(b, state.date); return `${a}…${addDays(a, b.period - 1)}`; };
   const fileBase = (c) => `mongolia_${c.day ? state.hazard : "image"}_${stamp()}${c.s ? "_area" : ""}`;
 
   /** Everything the files are made from: the selection if there is one, otherwise the view. Without results, only the image. */
@@ -72,7 +73,8 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
     };
   }
 
-  const imageFacts = () => ({ project: "Mongolia Hazard Watch", product: "Satellite image, no risk calculation", sensor: baseLayer().sensor, obs_date: imgDate(), source: "NASA GIBS" });
+  const sourceOf = (b) => b.source ?? "NASA GIBS";
+  const imageFacts = (b) => ({ project: "Mongolia Hazard Watch", product: "Satellite image, no risk calculation", sensor: b.sensor, obs_date: imgDate(b), source: sourceOf(b) });
 
   const summaryEn = (c) => {
     const f = facts(c);
@@ -109,48 +111,58 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
     return lines;
   }
 
-  function imageLines(c) {
-    const b = baseLayer(), lines = [{ text: fill("x_image", { s: b.sensor, d: imgDate() }), strong: true }, { text: fill("x_image_src", { r: b.res }) }, ...plumeLines(c)];
+  function imageLines(c, b, fellBack = false) {
+    const lines = [{ text: fill("x_image", { s: b.sensor, d: imgDate(b) }), strong: true }, { text: fill("x_image_src", { r: b.res, src: sourceOf(b) }) }, ...plumeLines(c)];
+    if (fellBack) lines.push({ text: t("x_base_fallback"), warn: true });
     if (c.plume) lines.push({ text: t("x_not_official"), warn: true });
     return lines;
   }
 
-  function mapCanvas(c, clean = false) {
-    const risky = Boolean(c.day), base = baseLayer();
+  /** Draws the view on the chosen base; a static map that cannot be read (no CORS header, host down) is replaced by MODIS Terra.
+   * Returns the base that was drawn, which the file's texts must describe. */
+  async function mapCanvas(c, clean = false) {
+    const chosen = baseLayer(), shown = await drawOn(c, chosen, clean, false);
+    if (!chosen.static || !(shown.tilesAsked > 0 && shown.tilesLoaded === 0)) return { ...shown, base: chosen };
+    const terra = versionAt(GIBS.layers.find((l) => l.key === "truecolor_terra"), state.date);
+    return { ...(await drawOn(c, terra, clean, true)), base: terra };
+  }
+  function drawOn(c, base, clean, fellBack) {
+    const risky = Boolean(c.day);
     return drawMap({
       map: state.map, base, date: state.date, clean,
       title: t(risky ? "title" : "x_image_title"),
-      subtitle: risky ? [`${t(state.hazard)} · ${state.date}`, c.s ? c.s.label : t("x_view")] : [`${base.sensor} · ${imgDate()}`],
+      subtitle: risky ? [`${t(state.hazard)} · ${state.date}`, c.s ? c.s.label : t("x_view")] : [`${base.sensor} · ${imgDate(base)}`],
       risk: risky && state.mode === "zones" ? { canvas: state.risk.canvas, box: state.risk.box } : null,
       soums: risky && state.mode === "soums" && state.soums ? state.soums.features.map((f) => { const v = state.soumLayer.score(f); return { geometry: f.geometry, color: v === null || v === undefined ? "#555" : classOf(v).color }; }) : null,
       borders: borders(), plume: c.plume, selection: c.s ? { box: c.s.box, geom: c.s.geom } : null,
-      legend: risky ? classes().map((k) => ({ color: k.color, label: classLabel(k.key) })) : [], error: risky ? errorLines(c) : imageLines(c),
+      legend: risky ? classes().map((k) => ({ color: k.color, label: classLabel(k.key) })) : [], error: risky ? [...errorLines(c), ...(fellBack ? [{ text: t("x_base_fallback"), warn: true }] : [])] : imageLines(c, base, fellBack),
     });
   }
 
   /** An image with what GIS software needs to place it: without these three small files a picture lands at 0, 0 with an unknown
    * reference. ArcGIS reads the projection from the .aux.xml, other programs from the .prj. */
   async function placedImage(c, ext, clean = false) {
-    const name = fileBase(c), { canvas, bounds } = await mapCanvas(c, clean);
-    return [await entry(`${name}.${ext}`, await (ext === "png" ? toPng : toJpeg)(canvas)), await entry(`${name}.${ext === "png" ? "pgw" : "jgw"}`, worldFile(bounds, canvas.width, canvas.height)),
-      await entry(`${name}.prj`, MERCATOR_WKT), await entry(`${name}.${ext}.aux.xml`, auxXml({ wkt: MERCATOR_WKT, meta: c.day ? facts(c) : imageFacts() }))];
+    const name = fileBase(c), { canvas, bounds, base } = await mapCanvas(c, clean);
+    const files = [await entry(`${name}.${ext}`, await (ext === "png" ? toPng : toJpeg)(canvas)), await entry(`${name}.${ext === "png" ? "pgw" : "jgw"}`, worldFile(bounds, canvas.width, canvas.height)),
+      await entry(`${name}.prj`, MERCATOR_WKT), await entry(`${name}.${ext}.aux.xml`, auxXml({ wkt: MERCATOR_WKT, meta: c.day ? facts(c) : imageFacts(base) }))];
+    return { files, shown: base };
   }
-  const asJpg = async (c) => ({ base: `${fileBase(c)}_jpg`, files: await placedImage(c, "jpg") });
-  const asPng = async (c) => ({ base: `${fileBase(c)}_png`, files: await placedImage(c, "png") });
+  const asJpg = async (c) => ({ base: `${fileBase(c)}_jpg`, ...(await placedImage(c, "jpg")) });
+  const asPng = async (c) => ({ base: `${fileBase(c)}_png`, ...(await placedImage(c, "png")) });
   /** A clean layer to lay over other data in GIS: no frame or labels, with the figures in its companion file and the README. */
-  const asGisImage = async (c) => ({ base: `${fileBase(c)}_gis`, files: await placedImage(c, "jpg", true) });
+  const asGisImage = async (c) => ({ base: `${fileBase(c)}_gis`, ...(await placedImage(c, "jpg", true)) });
   async function asPdf(c) {
-    const { canvas } = await mapCanvas(c), jpeg = await bytesOf(await toJpeg(canvas));
-    return single(`${fileBase(c)}.pdf`, pdfFromJpeg(jpeg, canvas.width, canvas.height, { title: t(c.day ? "title" : "x_image_title"), subject: c.day ? summaryHere(c) : `${baseLayer().sensor}, ${imgDate()}` }));
+    const { canvas, base } = await mapCanvas(c), jpeg = await bytesOf(await toJpeg(canvas));
+    return { ...(await single(`${fileBase(c)}.pdf`, pdfFromJpeg(jpeg, canvas.width, canvas.height, { title: t(c.day ? "title" : "x_image_title"), subject: c.day ? summaryHere(c) : `${base.sensor}, ${imgDate(base)}` }))), shown: base };
   }
   /** The map as one georeferenced file, with no companions to lose. */
   async function asMapTif(c) {
-    const name = `${fileBase(c)}_map`, { canvas, bounds } = await mapCanvas(c, !c.day);
+    const name = `${fileBase(c)}_map`, { canvas, bounds, base } = await mapCanvas(c, !c.day);
     const rgba = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
-    const about = c.day ? summaryEn(c) : `Mongolia Hazard Watch: satellite image, ${baseLayer().sensor}, ${imgDate()}. Source: NASA GIBS.`;
-    const tif = geoTiffRgb({ w: canvas.width, h: canvas.height, rgba, box: bounds, description: about, meta: c.day ? facts(c) : imageFacts() });
-    const notes = c.day ? sidecar(c, `Mongolia Hazard Watch: ${U.en[state.hazard]} map, ${state.date}`) : arcgisXml({ title: `Mongolia Hazard Watch: satellite image, ${imgDate()}`, summary: about, description: detail(imageFacts()), credits: "NASA GIBS" });
-    return { base: `${name}_tif`, files: [await entry(`${name}.tif`, tif), await entry(`${name}.tif.xml`, notes)] };
+    const about = c.day ? summaryEn(c) : `Mongolia Hazard Watch: satellite image, ${base.sensor}, ${imgDate(base)}. Source: ${sourceOf(base)}.`;
+    const tif = geoTiffRgb({ w: canvas.width, h: canvas.height, rgba, box: bounds, description: about, meta: c.day ? facts(c) : imageFacts(base) });
+    const notes = c.day ? sidecar(c, `Mongolia Hazard Watch: ${U.en[state.hazard]} map, ${state.date}`) : arcgisXml({ title: `Mongolia Hazard Watch: satellite image, ${imgDate(base)}`, summary: about, description: detail(imageFacts(base)), credits: sourceOf(base) });
+    return { base: `${name}_tif`, files: [await entry(`${name}.tif`, tif), await entry(`${name}.tif.xml`, notes)], shown: base };
   }
 
   /* --------------------------------------------------------- grid values */
@@ -272,7 +284,7 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
   const asReport = (c) => single(`${fileBase(c)}_report.json`, JSON.stringify(reportOf(c), null, 1));
 
   /* ------------------------------------------------- the explanation text */
-  function explanation(c, what, files) {
+  function explanation(c, what, files, shown = baseLayer()) {
     const L = [], pair = (k, v) => L.push(`${t(k)}: ${v}`), section = (k) => L.push("", t(k).toUpperCase(), "-".repeat(46));
     const num = (v) => v.toLocaleString("en-US"), part = (v) => (typeof v === "number" ? `±${v.toFixed(1)}` : t("u_none"));
     L.push(t(c.day ? "title" : "x_image_title").toUpperCase(), "=".repeat(46));
@@ -323,7 +335,7 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
       L.push(t("n_read1"), t("n_read2"), all.map((k) => `  ${k.min}–${Math.min(Math.round(k.max), 100)}: ${classLabel(k.key)}`).join("\r\n"), t("n_fields"));
       if (isDzud(state)) L.push(t("n_fields_dzud"));
     } else {
-      const b = baseLayer();
+      const b = shown;
       pair("n_date", state.date);
       pair("n_file", what);
       pair("n_sensor", `${b.sensor}, ${b.res}`);
@@ -351,7 +363,7 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
     L.push(t("n_unzip"));
     for (const [re, key] of [[/\.tif$/, "n_open_tif"], [/\.shp$/, "n_open_shp"], [/\.csv$/, "n_open_csv"], [/\.(jpg|png)$/, "n_open_img"], [/\.km[lz]$/, "n_open_kml"], [/\.geojson$/, "n_open_json"]]) if (has(re)) L.push(t(key));
     section("n_sources");
-    L.push(c.day ? t("x_grid") : fill("x_image_src", { r: baseLayer().res }));
+    L.push(c.day ? t("x_grid") : fill("x_image_src", { r: shown.res, src: sourceOf(shown) }));
     if (c.day) pair("n_version", c.m.generated_at);
     L.push("", t("footer"), t("copyright"));
     return "﻿" + L.join("\r\n") + "\r\n";
@@ -372,8 +384,8 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
 
   /** One ZIP with the file and its explanation: two separate downloads could be stopped by the browser and lose the text. */
   async function deliver(c, job, what) {
-    const { base, files } = await job(c), name = `${base}.zip`;
-    const url = save(zip([...files, await entry(`${base}_README.txt`, explanation(c, what, files))]), name);
+    const { base, files, shown } = await job(c), name = `${base}.zip`;
+    const url = save(zip([...files, await entry(`${base}_README.txt`, explanation(c, what, files, shown))]), name);
     // A browser may hold back a download that starts long after the click, and then this link still works.
     message.replaceChildren(el("a", { href: url, download: name, text: fill("dl_ready", { n: name }) }));
   }
