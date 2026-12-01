@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
-import { installWay } from "../js/install.js";
+import { installWay, inAppWindow } from "../js/install.js";
 import vm from "node:vm";
 import { ICONS, LAYOUT, drawnPoints, loadOutline } from "../scripts/build-icons.mjs";
 
@@ -119,4 +119,15 @@ test("which way the install button offers", () => {
   assert.equal(installWay({ ua: macSafari16 }), null); // no Add to Dock before Safari 17
   assert.equal(installWay({ ua: macChrome }), null); // Chromium without a prompt yet: nothing to press
   assert.equal(installWay({ ua: firefox }), null);
+});
+
+test("the reload button shows only in the app's own window, which has no browser reload button", () => {
+  const media = (on) => (q) => ({ matches: on.some((m) => q === `(display-mode: ${m})`) });
+  assert.equal(inAppWindow(media(["standalone"]), {}), true);
+  assert.equal(inAppWindow(media(["fullscreen"]), {}), true);
+  assert.equal(inAppWindow(media(["window-controls-overlay"]), {}), true);
+  assert.equal(inAppWindow(media(["minimal-ui"]), {}), false); // the browser keeps its own back and reload buttons
+  assert.equal(inAppWindow(media(["browser"]), {}), false); // an ordinary tab
+  assert.equal(inAppWindow(media([]), { standalone: true }), true); // iPhone/iPad Home Screen app
+  assert.equal(inAppWindow(undefined, undefined), false); // no window (old browser, tests)
 });
