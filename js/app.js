@@ -30,6 +30,7 @@ import { createViewer } from "./aoi/viewer.js";
 import { createSim3d, LIMITS as LIMITS_3D } from "./sim3d/panel.js";
 import { drawingMark } from "./logo.js";
 import { requireAuth } from "./gate.js";
+import { startIntro } from "./intro.js";
 import { initInstall, renderInstall } from "./install.js";
 
 const $ = (id) => document.getElementById(id);
@@ -768,7 +769,7 @@ function wire() {
 
 /** What the results need. The opening image does not wait for any of it. */
 async function loadBasics() {
-  state.outline = await loadOutline();
+  state.outline = await (state.outlineP ??= loadOutline());
   try { state.manifest = await loadManifest(); }
   catch (e) { console.error(e); state.loadError = e.message; }
   renderStatic();
@@ -784,6 +785,8 @@ async function boot() {
   showSide();
   renderStatic();
   initMap();
+  // the opening: the mark settles at the middle of the country while its border draws itself where the map shows it
+  try { startIntro({ map: state.map, outline: (state.outlineP = loadOutline()) }); } catch (e) { console.error(e); $("intro")?.remove(); } // never stops the start-up
   state.rect = initRectDraw(state.map, { onDone: onBox, onMode: renderRail, isBlocked: () => $("dlg").open || $("gate").open });
   state.viewer = createViewer({ t });
   state.cropPanel = createCropPanel({ map: state.map, root: $("crop-app"), getLang: () => state.lang, busy,
