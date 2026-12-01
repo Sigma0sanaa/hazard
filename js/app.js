@@ -31,7 +31,7 @@ import { createSim3d, LIMITS as LIMITS_3D } from "./sim3d/panel.js";
 import { drawingMark } from "./logo.js";
 import { requireAuth } from "./gate.js";
 import { firstViewPadding, introMapReady } from "./intro.js";
-import { initInstall, renderInstall } from "./install.js";
+import { initInstall, renderInstall, inAppWindow, onAppWindowChange } from "./install.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -227,6 +227,7 @@ const ICON = {
   menu: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   settings: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="15" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
   back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m0 0 6-6m-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  reload: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.2h-4.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   fold: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 
@@ -308,6 +309,8 @@ function renderRail() {
     results && button("i", t("rail_method"), () => showMethods(state.hazard)),
     button(ICON.download, t("rail_download"), toggleDownloads),
     button(ICON.home, t("rail_home"), fitMongolia),
+    // the installed app's window has no reload button of the browser: the page fetches every file fresh (sw.js, network first)
+    inAppWindow() && button(ICON.reload, t("rail_reload"), () => location.reload()),
     button(t("lang"), t("lang"), () => { state.lang = state.lang === "mn" ? "en" : "mn"; store.set("hw.lang", state.lang); renderAllText(); state.sim3d?.refreshText(); state.cropPanel?.render(); }),
   ].filter(Boolean));
   // a finger has no hover to explain the rail button, and the hint of the mouse is hidden on a phone: a button that says it
@@ -832,6 +835,7 @@ async function loadBasics() {
 async function boot() {
   initSatState();
   initInstall(() => renderInstall($("install"), { t, dlg: $("dlg") })); // installing as an app on a phone or a laptop
+  onAppWindowChange(renderRail); // the reload button shows only in the app's own window
   // the menu opens on wide screens unless the user folded it away last time; on narrow screens it waits for the button
   state.sideOpen = window.innerWidth > 1000 && store.get("hw.side") !== "0";
   state.menuOpen = false;

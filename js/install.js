@@ -27,6 +27,22 @@ function loadedFiles() {
   return [...new Set([...urls, ...[...document.querySelectorAll("script[src], link[rel=stylesheet]")].map((n) => n.src || n.href)])];
 }
 
+/** Whether the page runs in the installed app's own window, which has no address bar and so no reload button of the
+ * browser (standalone, fullscreen, window-controls-overlay; Safari's Home Screen app). "minimal-ui" keeps the browser's
+ * back and reload buttons, so it does not count. `match` and `nav` are window.matchMedia and navigator (the tests pass
+ * stand-ins). */
+export function inAppWindow(match = globalThis.matchMedia, nav = globalThis.navigator) {
+  if (nav?.standalone === true) return true;
+  if (typeof match !== "function") return false;
+  return ["standalone", "fullscreen", "window-controls-overlay"].some((m) => match(`(display-mode: ${m})`)?.matches);
+}
+
+/** Calls `changed` when the page moves into or out of the app's window (Chrome moves the tab into the app window when it
+ * is installed from it). */
+export function onAppWindowChange(changed) {
+  for (const m of ["standalone", "fullscreen", "window-controls-overlay"]) window.matchMedia?.(`(display-mode: ${m})`)?.addEventListener?.("change", changed);
+}
+
 function isStandalone() {
   return installed || window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
 }
