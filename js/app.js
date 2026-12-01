@@ -1,11 +1,11 @@
 /* Mongolia hazard watch: the map screen. No framework, no build step.
  * Risk zones come from data/gee (written by the Earth Engine pipeline). When a date or the whole dataset is missing,
  * the screen says so and shows no colour: this page never fills a gap with a made-up value. */
-import { CLASSES, DUST_APP_URL, FIRE_APP_URL, FLOOD_APP_URL, GIBS, MONGOLIA_BBOX, classesFor } from "./config.js";
+import { CLASSES, DETAIL_BASE, DUST_APP_URL, FIRE_APP_URL, FLOOD_APP_URL, GIBS, MAP_MAX_BOUNDS, MAP_MAX_ZOOM, MONGOLIA_BBOX, PALETTES, classesFor } from "./config.js";
 import { SOURCES } from "./sources.js";
 import { T } from "./i18n.js";
 import { U } from "./ui_text.js";
-import { firstDate, hasDay, initialBase, lastDay, makeLayer, newestImageDate, overlayMaxZoom, periodStart, thumbUrl, tilesFailing, utcDate, versionAt } from "./gibs.js";
+import { firstDate, hasDay, initialBase, lastDay, makeLayer, newestImageDate, periodStart, thumbUrl, tilesFailing, utcDate, versionAt } from "./gibs.js";
 import { initTools } from "./tools.js";
 import { decode, loadCube, loadDaily, loadManifest } from "./dataset.js";
 import { dzudParts, inSeason, loadDzudDay } from "./dzud.js";
@@ -15,7 +15,9 @@ import { createRiskLayer } from "./riskmap.js";
 import { initRectDraw } from "./rectdraw.js";
 import { createCropPanel } from "./crop/panel.js";
 import { openField3d } from "./crop/field3d.js";
+import { createHelper } from "./crop/helper.js";
 import { addDays, initDateBar } from "./datebar.js";
+import { enhanceDateFields } from "./calendar.js";
 import { boxCells, cellsLevel } from "./stats.js";
 import { chanceScale, dayReport, highDaySeries, longReport, monthSeries } from "./area.js";
 import { createStatsPanel } from "./statspanel.js";
@@ -30,6 +32,8 @@ import { createViewer } from "./aoi/viewer.js";
 import { createSim3d, LIMITS as LIMITS_3D } from "./sim3d/panel.js";
 import { drawingMark } from "./logo.js";
 import { requireAuth } from "./gate.js";
+import { firstViewPadding, introMapReady } from "./intro.js";
+import { initInstall, renderInstall, inAppWindow, onAppWindowChange } from "./install.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -82,6 +86,7 @@ function renderStatic() {
   $("t-mine").textContent = t("mine");
   $("t-veg").textContent = t("veg"); // the vegetation box under the wind and dust model
   state.vegBox?.render();
+  renderInstall($("install"), { t, dlg: $("dlg") });
   $("t-footer").textContent = t("footer");
   $("t-copy").textContent = t("copyright");
   state.map?.attributionControl.setPrefix(t("copyright"));
@@ -103,16 +108,62 @@ function renderMenus() {
   const mark = (h) => { const s = el("span", { class: "ico", "aria-hidden": "true" }); s.innerHTML = HAZARD_ICON[h]; return s; };
   $("hazards").replaceChildren(
     ...HAZARDS.map((h) => el("div", { class: "hz" + (state.hazard === h ? " on" : "") },
-      el("button", { class: "pick", type: "button", "aria-pressed": String(state.hazard === h), onclick: () => setHazard(h) }, mark(h), el("span", { text: t(h) })),
-      el("button", { class: "info", type: "button", title: `${t(h)}: ${t("method_of")}`, "aria-label": `${t(h)}: ${t("method_of")}`, text: "i", onclick: () => showMethods(h) }))),
+      el("button", { class: "pick", type: "button", "aria-pressed": String(state.hazard === h), onclick: () => setHazard(h) }, mark(h), el("span", { text: t(h) })))),
     el("span", { class: "hz-sep", "aria-hidden": "true" }),
     el("div", { class: "hz" + (state.crop ? " on" : "") },
       el("button", { class: "pick", type: "button", "aria-pressed": String(Boolean(state.crop)), onclick: () => (state.crop ? toggleCrop() : gate("crop", toggleCrop)) }, mark("crop"), el("span", { text: t("hz_crop") }))),
     ...SOON.map((h) => el("div", { class: "hz soon" },
       el("button", { class: "pick", type: "button", title: t("soon"), onclick: () => gate(h, () => showSoon(h)) }, mark(h), el("span", { text: t("hz_" + h) })))));
+  placeNotch();
   $("modes").replaceChildren(...["zones", "soums"].map((m) => el("div", { class: "item" + (state.mode === m ? " on" : "") },
     el("button", { class: "pick", type: "button", "aria-pressed": String(state.mode === m), text: t("mode_" + m), onclick: () => setMode(m) }))),
     el("label", { class: "check risk-switch" }, el("input", { type: "checkbox", checked: state.showRisk, onchange: (e) => setShowRisk(e.target.checked) }), el("span", { text: t("risk_show") })));
+}
+
+/** Floating notch (css/app.css): the dot moves under the chosen item and takes its icon. The first choice appears in place,
+ * a new one slides there with a hop; with nothing chosen the notch closes and the dot shrinks away. */
+let notchKey = null;
+function placeNotch() {
+  const bar = $("hazbar"), row = $("hz-scroll"), dot = $("hz-dot").firstElementChild;
+  if (!row.dataset.wired) {
+    row.dataset.wired = "1";
+    row.addEventListener("scroll", () => bar.style.setProperty("--sx", row.scrollLeft + "px"), { passive: true });
+    window.addEventListener("resize", () => { bar.classList.add("jump"); placeNotch(); void getComputedStyle(bar).getPropertyValue("--nx"); bar.classList.remove("jump"); });
+  }
+  const key = state.hazard ?? (state.crop ? "crop" : null);
+  const pick = key ? $("hazards").querySelector(".hz.on > .pick") : null;
+  bar.classList.toggle("picked", Boolean(pick));
+  if (!pick) { bar.style.setProperty("--nr", "0px"); notchKey = null; return; }
+  const r = pick.getBoundingClientRect(), o = row.getBoundingClientRect();
+  const x = r.left - o.left + row.scrollLeft + r.width / 2;
+  if (notchKey === null) { // appear in place: no slide from the edge
+    bar.classList.add("jump");
+    bar.style.setProperty("--nx", x + "px");
+    void getComputedStyle(bar).getPropertyValue("--nx");
+    bar.classList.remove("jump");
+  } else bar.style.setProperty("--nx", x + "px");
+  bar.style.setProperty("--nr", "calc(var(--dot) / 2 + 4px)");
+  bar.style.setProperty("--sx", row.scrollLeft + "px");
+  if (key !== notchKey) {
+    dot.innerHTML = HAZARD_ICON[key];
+    if (notchKey !== null) { dot.classList.remove("hop"); void dot.offsetWidth; dot.classList.add("hop"); }
+  }
+  notchKey = key;
+  const seen = x - row.scrollLeft;
+  if (seen < 24 || seen > row.clientWidth - 24) row.scrollTo({ left: x - row.clientWidth / 2, behavior: "smooth" });
+}
+
+/** The panels, buttons and bars that come with a choice take a dim tint of its colour (the strong step of its map palette)
+ * and stay as see-through as before: only the colour of the glass changes, not its opacity. */
+const TINT = { ...Object.fromEntries(Object.entries(PALETTES).map(([k, p]) => [k, p[3]])), crop: "#b8892a" };
+function applyTint() {
+  const key = state.hazard ?? (state.crop ? "crop" : null), s = document.body.style;
+  if (!key || !TINT[key]) { ["--hz", "--glass", "--glass-strong"].forEach((v) => s.removeProperty(v)); return; }
+  const hex = TINT[key], mix = (i, base) => Math.round(base + (parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16) - base) * 0.3);
+  const rgb = `${mix(0, 20)}, ${mix(1, 24)}, ${mix(2, 28)}`; // 30% of the colour over the glass's own rgb(20, 24, 28)
+  s.setProperty("--hz", hex);
+  s.setProperty("--glass", `rgba(${rgb}, .56)`);
+  s.setProperty("--glass-strong", `rgba(${rgb}, .78)`);
 }
 
 function renderLegend() {
@@ -182,6 +233,7 @@ const ICON = {
   settings: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="15" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
   back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m0 0 6-6m-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   layers: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 21 9l-9 5.5L3 9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M3 14l9 5.5 9-5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  reload: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.2h-4.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   fold: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 
@@ -308,6 +360,8 @@ function renderRail() {
     button(ICON.layers, t("rail_basemap"), toggleBaseMenu, $("bm-menu").hidden ? "" : "on"),
     button(ICON.download, t("rail_download"), toggleDownloads),
     button(ICON.home, t("rail_home"), fitMongolia),
+    // the installed app's window has no reload button of the browser: the page fetches every file fresh (sw.js, network first)
+    inAppWindow() && button(ICON.reload, t("rail_reload"), () => location.reload()),
     button(t("lang"), t("lang"), () => { state.lang = state.lang === "mn" ? "en" : "mn"; store.set("hw.lang", state.lang); renderAllText(); state.sim3d?.refreshText(); state.cropPanel?.render(); }),
   ].filter(Boolean));
   // a finger has no hover to explain the rail button, and the hint of the mouse is hidden on a phone: a button that says it
@@ -345,6 +399,7 @@ function renderScreen() {
   applyBorders();
   renderBorders();
   $("t-hazards").textContent = t(results ? "hazards" : "pick_hazard");
+  applyTint();
   renderMenus();
   renderLegend();
   renderRail();
@@ -389,17 +444,17 @@ function initSatState() {
 }
 
 const currentBase = () => GIBS.layers.find((l) => l.kind === "base" && state.sat[l.key]?.on);
+/** Deepest zoom of the map: the crop section goes to 18; elsewhere a dateless map to its own limit (topo 17, OSM 18,
+ * Sentinel-2 17) and the daily images to 12, where finer zoom shows nothing new. */
+const zoomLimit = () => { const b = currentBase(); return state.crop ? MAP_MAX_ZOOM.crop : b?.static ? b.maxZoom : MAP_MAX_ZOOM.hazard; };
 
 function applySat(key) {
   const def = versionAt(GIBS.layers.find((l) => l.key === key), state.date), st = state.sat[key];
   if (!st.on || !def) { st.layer?.remove(); return; }
-  // An overlay is drawn as deep as the base map under it allows, so it is made again when the base changes that limit.
-  const mz = def.kind === "base" ? null : overlayMaxZoom(currentBase());
-  if (!st.layer || (!def.static && st.date !== state.date) || st.maxZoom !== mz) {
+  if (!st.layer || (!def.static && st.date !== state.date)) {
     st.layer?.remove();
-    st.layer = makeLayer(window.L, def, state.date, { maxZoom: mz ?? 12 });
+    st.layer = makeLayer(window.L, def, state.date);
     st.date = state.date;
-    st.maxZoom = mz;
     if (def.static) watchTiles(key, st.layer);
   }
   if (!state.map.hasLayer(st.layer)) st.layer.addTo(state.map);
@@ -421,7 +476,7 @@ function setBase(key) {
     if (want !== st.on) { st.on = want; if (!want) st.layer?.remove(); }
   }
   applySat(key);
-  for (const l of GIBS.layers) if (l.kind !== "base" && state.sat[l.key].on) applySat(l.key); // overlays follow the base's zoom limit
+  state.map.setMaxZoom(zoomLimit()); // zooms back out when the new base stops sooner
   updateNotice();
 }
 
@@ -540,6 +595,7 @@ async function setDate(d) {
   renderDateFold();
   renderBaseMenu();
   state.downloads?.refresh();
+  if (state.crop) await state.cropPanel.setDay(d); // the field's image follows the picker too
   if (!state.manifest || !state.hazard) return;
   const my = ++state.dayToken;
   let day = null;
@@ -585,23 +641,32 @@ function leaveResults() {
   updateNotice();
 }
 
-/** The crop section is a workspace of its own, not a hazard: the nationwide layers, the day picker and the drawn box
- * step aside while it is open (js/crop/panel.js). */
+/** The crop section is a workspace of its own, not a hazard: the nationwide layers and the drawn box step aside while it
+ * is open (js/crop/panel.js). The day picker stays: it sets the day of the background image and of the field's image. */
 async function toggleCrop() {
   if (state.crop) { leaveCrop(); return; }
   if (state.hazard) await setHazard(null);
   state.crop = true;
   document.body.classList.add("crop");
+  // fields are drawn on a sharp 10 m background and may be zoomed in to a few metres
+  state.detailBase ??= window.L.tileLayer(DETAIL_BASE.url, { minZoom: DETAIL_BASE.minZoom, maxNativeZoom: DETAIL_BASE.maxNativeZoom, maxZoom: MAP_MAX_ZOOM.crop, zIndex: 2, attribution: DETAIL_BASE.attribution });
+  state.detailBase.addTo(state.map);
+  state.map.setMaxZoom(MAP_MAX_ZOOM.crop);
   $("crop-app").hidden = false;
   setSide(true);
   renderScreen();
+  await state.cropPanel.setDay(state.date);
   await state.cropPanel.open();
+  if (state.crop) state.cropHelper.show();
 }
 function leaveCrop() {
   if (!state.crop) return;
   state.crop = false;
   document.body.classList.remove("crop");
+  state.detailBase?.remove();
+  state.map.setMaxZoom(zoomLimit()); // zooms back out if the field was closer than that
   $("crop-app").hidden = true;
+  state.cropHelper.hide();
   state.cropPanel.close();
   renderScreen();
 }
@@ -797,13 +862,13 @@ function fitMongolia() {
   // A page loading in a hidden tab has a map of size zero, where fitBounds fails and would stop the whole start-up.
   const size = state.map.getSize();
   if (size.x < 160 || size.y < 200) { state.map.setView([(s + n) / 2, (w + e) / 2], 5); return; }
-  // Keep the country clear of the menu on the left and the day picker below.
-  const wide = window.innerWidth > 1000;
-  state.map.fitBounds([[s, w], [n, e]], { paddingTopLeft: [wide ? 270 : 10, 70], paddingBottomRight: [wide ? 70 : 10, 110] });
+  // Keep the country clear of the menu on the left and the day picker below; the opening (js/intro.js) draws the same view.
+  const { tl, br } = firstViewPadding(window.innerWidth);
+  state.map.fitBounds([[s, w], [n, e]], { paddingTopLeft: tl, paddingBottomRight: br });
 }
 
 function initMap() {
-  state.map = window.L.map("map", { minZoom: 4, maxBounds: [[30, 65], [62, 145]], zoomSnap: 0.25, zoomControl: false });
+  state.map = window.L.map("map", { minZoom: 4, maxZoom: zoomLimit(), maxBounds: MAP_MAX_BOUNDS, zoomSnap: 0.25, zoomControl: false });
   fitMongolia();
   state.map.attributionControl.setPrefix(t("copyright")); // the author, always visible at the bottom right of the map
   // The credits of the base map must stay readable: on a phone the day picker is lifted by their height (--attr-h, app.css).
@@ -852,16 +917,21 @@ async function loadBasics() {
 
 async function boot() {
   initSatState();
+  initInstall(() => renderInstall($("install"), { t, dlg: $("dlg") })); // installing as an app on a phone or a laptop
+  onAppWindowChange(renderRail); // the reload button shows only in the app's own window
   // the menu opens on wide screens unless the user folded it away last time; on narrow screens it waits for the button
   state.sideOpen = window.innerWidth > 1000 && store.get("hw.side") !== "0";
   state.menuOpen = false;
   showSide();
   renderStatic();
   initMap();
+  introMapReady(); // the opening (js/intro.js) may lift its veil onto the map
   state.rect = initRectDraw(state.map, { onDone: onBox, onMode: renderRail, isBlocked: () => $("dlg").open || $("gate").open });
   state.viewer = createViewer({ t });
   state.cropPanel = createCropPanel({ map: state.map, root: $("crop-app"), getLang: () => state.lang, busy,
-    open3d: (f, pass, id) => openField3d(f, pass, id, { lang: state.lang }) });
+    open3d: (f, pass, id) => openField3d(f, pass, id, { lang: state.lang }), onState: () => state.cropHelper?.update(state.cropPanel.context()) });
+  // the little helper of the crop section: explains the screen, answers questions, keeps clear of the results
+  state.cropHelper = createHelper({ getLang: () => state.lang, getContext: () => state.cropPanel.context(), focusRect: () => state.cropPanel.focusRect(), map: state.map });
   // a finished check is shown alone: the nationwide layer would cover it, and the switch brings it back
   const resultReady = () => {
     state.downloads?.refresh();
@@ -885,6 +955,7 @@ async function boot() {
     onResult: () => { state.downloads?.refresh(); if (state.showRisk) setShowRisk(false); }, // the nationwide layer would cover the result
     campsFor: async (box) => { const a = await loadCamps(); return a ? campsInside(a, box) : null; } });
   $("view-veg").replaceChildren(state.vegBox.el);
+  enhanceDateFields();
   state.dateBar = initDateBar($("datebar"), { onChange: setDate, text: t, monthName: (m) => t("months")[m - 1] });
   state.downloads = initDownloads({ box: $("dl-menu"), state, t, frameNow, uFrameNow, classOf, classLabel, classes: classesNow, soumsReady, borders: activeBorders, busy,
     detailLayers: () => [({ flood: state.floodBox, fire: state.fireBox, dust: state.dustBox })[state.hazard]?.layer(), state.hazard === "dust" ? state.vegBox?.layer() : null].filter(Boolean) });

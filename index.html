@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0b0f13">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png" sizes="180x180">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="San Satellite">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <title>Монгол орны гамшгийн эрсдэлийн хяналт · Mongolia hazard watch</title>
 <meta name="description" content="Монгол орны үер, ой хээрийн түймэр, шороон шуурга, зудын эрсдэлийг хиймэл дагуулын бодит өгөгдлөөр харуулах газрын зураг. Өөрийн сонгосон талбайн эрсдэлийг нарийвчлан тооцож, ГМС-ийн форматаар татна. Mongolia flood, wildfire, dust storm and dzud risk map from satellite data: pick an area to compute its risk in detail and download the result for GIS.">
 <meta name="keywords" content="Монгол, үер, түймэр, ой хээрийн түймэр, шороон шуурга, зуд, гамшиг, эрсдэл, хиймэл дагуул, газрын зураг, ГМС, Mongolia, flood, wildfire, dust storm, dzud, hazard, risk, satellite, GIS">
@@ -18,9 +26,15 @@
 <meta name="twitter:card" content="summary">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="css/app.css">
+<link rel="modulepreload" href="js/logo.js">
+<link rel="modulepreload" href="js/config.js">
+<link rel="modulepreload" href="js/intro_outline.js">
 <link rel="stylesheet" href="css/crop.css">
 </head>
 <body class="bare">
+<!-- the opening (js/intro.js), at the first paint: it does not wait for Leaflet or the app; css/app.css lifts the veil alone if it never runs -->
+<div id="intro" class="intro" aria-hidden="true"></div>
+<script type="module" async src="js/intro.js"></script>
 <!-- what the site is, in words: read by screen readers and search engines before the map loads; not shown on screen -->
 <section class="sr-only" aria-label="Сайтын тухай">
   <h1>Монгол орны гамшгийн эрсдэлийн хяналт</h1>
@@ -30,9 +44,14 @@
 </section>
 <div id="map" role="application" aria-label="Газрын зураг"></div>
 
-<nav id="hazbar" class="hazbar glass" aria-labelledby="t-hazards">
-  <span id="t-hazards" class="hz-cap"></span>
-  <div id="hazards" class="hz-row"></div>
+<!-- the chosen hazard leaves the bar: its icon floats in a dot under the bar's edge, in a notch cut out of the glass -->
+<nav id="hazbar" class="hazbar" aria-labelledby="t-hazards">
+  <div class="hz-bg glass" aria-hidden="true"></div>
+  <div id="hz-scroll" class="hz-scroll">
+    <span id="t-hazards" class="hz-cap"></span>
+    <div id="hazards" class="hz-row"></div>
+    <span id="hz-dot" class="hz-dot" aria-hidden="true"><span class="hz-dot-in"></span></span>
+  </div>
 </nav>
 
 <aside id="side" class="side glass">
@@ -64,6 +83,7 @@
     <p id="t-sat-overlay" class="cap sub"></p><div id="sat-overlay"></div>
   </details>
   <details id="src-box" class="fold"><summary id="t-sources"></summary><ol id="sources" class="src-list"></ol></details>
+  <div id="install" class="install" hidden></div>
   <p id="t-footer" class="foot"></p>
   <p id="t-copy" class="foot copy"></p>
 </aside>

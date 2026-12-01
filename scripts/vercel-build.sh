@@ -16,6 +16,7 @@ rm -rf "$SITE"
 mkdir "$SITE"
 cp -r index.html css js vendor data docs "$SITE"/
 cp sitemap.xml google692f6804d2dc0f57.html "$SITE"/
+cp -r manifest.webmanifest sw.js icons "$SITE"/  # installing as an app (js/install.js)
 
 # Latest Earth Engine data from the branch gee-data
 url="https://codeload.github.com/$OWNER/$REPO/tar.gz/refs/heads/gee-data"
@@ -42,5 +43,10 @@ if node scripts/build-latest.mjs; then
 else
   echo "WARNING: live data build failed; the site will compute live in the browser"
 fi
+
+# every style and script address carries the commit, so a browser never mixes two versions (scripts/stamp-version.mjs)
+VERSION="${VERCEL_GIT_COMMIT_SHA:-}"
+VERSION="${VERSION:0:12}"
+node scripts/stamp-version.mjs "$SITE" "${VERSION:-$(date -u +%Y%m%d%H%M%S)}"
 
 echo "Site assembled: $(du -sh "$SITE" | cut -f1), $(find "$SITE" -type f | wc -l) files"

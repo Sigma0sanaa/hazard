@@ -26,6 +26,7 @@ export async function check() {
   near("median of four", s.median, 0.25, 1e-6);
   yes("counted pixels", s.n === 4);
   yes("no pixel gives null", fieldStats(Float32Array.from([NaN]), Uint8Array.from([1])) === null);
+  yes("±Infinity pixels (a ratio over a zero band) are left out", fieldStats(Float32Array.from([1, Infinity, -Infinity, 3]), Uint8Array.from([1, 1, 1, 1])).mean === 2);
 
   // two tiles of one satellite pass arrive seconds apart and are one pass; the next pass is days later
   const it = (t) => ({ properties: { datetime: t } });

@@ -19,7 +19,8 @@ export function newField({ name, crop = "other", sown = null, ring }) {
 const open = (ring) => (ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring.slice(0, -1) : ring.slice());
 
 export const fieldBox = (f) => bboxOf(f.ring);
-export const fieldHa = (f) => polygonAreaKm2(f.ring) * 100;
+export const ringHa = (ring) => polygonAreaKm2(open(ring)) * 100;
+export const fieldHa = (f) => ringHa(f.ring);
 
 /** Why a drawn or read ring cannot be a field, or null when it can. */
 export function checkRing(ring) {

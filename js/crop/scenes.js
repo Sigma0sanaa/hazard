@@ -49,7 +49,7 @@ export function latestClear(list) {
 /** Mean, median, 10th and 90th percentile of the field's pixels with a value; null when none has one. */
 export function fieldStats(values, mask) {
   const v = [];
-  for (let i = 0; i < values.length; i++) if (mask[i] && !Number.isNaN(values[i])) v.push(values[i]);
+  for (let i = 0; i < values.length; i++) if (mask[i] && Number.isFinite(values[i])) v.push(values[i]);
   if (!v.length) return null;
   v.sort((a, b) => a - b);
   const q = (p) => { const x = p * (v.length - 1), k = Math.floor(x); return k + 1 < v.length ? v[k] + (x - k) * (v[k + 1] - v[k]) : v[k]; };
@@ -92,7 +92,8 @@ export async function indexRaster(field, pass, id, scale = indexById(id).scale) 
   for (const it of pass.items) values = await floatOnGrid(g, it, indexQuery(id, it), values);
   values = ensure(values, g);
   const scl = await sclOn(g, pass.items);
-  for (let i = 0; i < values.length; i++) if (!mask[i] || Number.isNaN(scl[i]) || CLOUDY_SCL.has(scl[i])) values[i] = NaN;
+  // a ratio index (RECI, CIre, MTCI…) over a band that reads 0 gives ±Infinity: that pixel has no value either
+  for (let i = 0; i < values.length; i++) if (!mask[i] || Number.isNaN(scl[i]) || CLOUDY_SCL.has(scl[i]) || !Number.isFinite(values[i])) values[i] = NaN;
   return { grid: g, values, mask };
 }
 
@@ -102,7 +103,8 @@ export async function indexRaster(field, pass, id, scale = indexById(id).scale) 
 export async function seasonSeries(field, id, year, store, io = null) {
   const listPasses = io?.listPasses ?? ((f, y) => seasonPasses(f, y, Date.now(), store));
   const meanOf = io?.meanOf ?? (async (f, p, ix) => { const r = await indexRaster(f, p, ix, Math.max(SERIES_M, indexById(ix).scale)); return fieldStats(r.values, r.mask); });
-  const key = `${field.id}:${id}:${year}`, cached = (await store.cacheGet(key)) ?? [];
+  // means kept before ±Infinity pixels were dropped are read again
+  const key = `${field.id}:${id}:${year}`, cached = ((await store.cacheGet(key)) ?? []).filter((r) => Number.isFinite(r.mean));
   const have = new Map(cached.map((r) => [r.date, r]));
   const todo = (await listPasses(field, year)).filter((p) => !have.has(p.date) && p.share !== null && p.share >= CLEAR_MIN);
   await mapLimit(todo, PARALLEL, async (p) => { const s = await meanOf(field, p, id); if (s) have.set(p.date, { date: p.date, mean: s.mean }); });

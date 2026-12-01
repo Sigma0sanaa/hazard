@@ -1,5 +1,7 @@
 /* The day picker in the middle of the screen: day, month and year each step with their own arrows, the date itself
- * opens a calendar, and play walks forward one day at a time. Left and right arrow keys also step a day. */
+ * opens the site's calendar (js/calendar.js), and play walks forward one day at a time. Left and right arrow keys also
+ * step a day. */
+import { openCalendar as showCalendar } from "./calendar.js";
 
 const iso = (d) => d.toISOString().slice(0, 10);
 const parse = (s) => new Date(s + "T00:00:00Z");
@@ -38,26 +40,25 @@ export function initDateBar(root, { onChange, text, monthName }) {
     const w = document.createElement("div");
     w.className = "spin spin-" + key;
     const val = document.createElement("button");
-    val.type = "button"; val.className = "spin-val";
+    val.type = "button"; val.className = "spin-val"; val.setAttribute("aria-haspopup", "dialog");
     val.addEventListener("click", openCalendar);
     w.append(btn("chev", CHEV(true), () => go(step(st.value, 1)), key + "_up"), val, btn("chev", CHEV(false), () => go(step(st.value, -1)), key + "_down"));
     return { w, val };
   };
   const day = spin("day", addDays), month = spin("month", addMonths), year = spin("year", (s, n) => addMonths(s, 12 * n));
 
-  const cal = document.createElement("input");
-  cal.type = "date"; cal.className = "cal"; cal.tabIndex = -1;
-  cal.addEventListener("change", () => { if (cal.value) go(cal.value); });
-  function openCalendar() { try { cal.showPicker(); } catch { cal.focus(); cal.click(); } }
+  function openCalendar() {
+    stop();
+    showCalendar(root, { value: st.value, min: st.min, max: st.max, quick: "latest", label: text("calendar"), onPick: (s) => { if (s) go(s); } });
+  }
 
   const play = btn("round play", PLAY, () => (st.playing ? stop() : start()), "play");
   const last = btn("round last", LAST, () => go(st.max), "latest");
-  root.replaceChildren(play, day.w, month.w, year.w, last, cal);
+  root.replaceChildren(play, day.w, month.w, year.w, last);
 
   function paint() {
     const [y, m, d] = st.value.split("-");
     day.val.textContent = d; month.val.textContent = monthName(Number(m)); year.val.textContent = y;
-    cal.min = st.min; cal.max = st.max; cal.value = st.value;
     last.disabled = st.value >= st.max;
     play.innerHTML = st.playing ? PAUSE : PLAY;
     relabel();

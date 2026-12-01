@@ -7,6 +7,7 @@
 Монгол улс даяар үер, түймэр, шороон шуурга, зудын (11–3 сар) эрсдэлийг 2001 оноос өнөөг хүртэл өдөр бүрээр 0.1° торон дээр харуулна. Тооцоог Google Earth Engine-ийн олон хиймэл дагуулын өгөгдлөөр хийсэн. Зүүн товчоор чирж талбай сонгоход олон жилийн статистик, алдааны боломжит утга гарна. Эрсдэл бүрийн «i» товч арга зүй, материалыг нээнэ. / Daily flood, wildfire, dust and (November to March) dzud risk zones for all of Mongolia since 2001 from Earth Engine. Drag with the left button for long-term statistics and possible error.
 
 * **3D загвар ба бичлэг / 3D model and video:** талбай зурж, үер, түймэр, шороон шуурганы «3D загварчлал» хэсгийн «3D загвар ба бичлэг» товчийг дарвал 30 м-ийн газрын гадарга дээр ус урсах, гал тархах, тоос босохыг цагаар тоглуулж, MP4/WebM бичлэг болгон татна. Загварын тооцоо, ажиглалт биш. / Draw an area and press "3D model and video" in the "3D model" section of flood, wildfire or dust: water flow, fire spread or dust on the 30 m terrain, hour by hour, downloadable as MP4/WebM. A model run, not an observation. Methods: [docs/METHODS.md](docs/METHODS.md) ("3D model of a drawn area").
+* **Тариалан ба туслах / Crops and the helper:** «Тариалан» хэсэг газрын зургийг өөрөө талбай руу ойртуулахгүй: талбайн нэр эсвэл «Бүгдийг газрын зураг дээр харах» дээр дарахад л очно. Хажуу самбарын «Талбай нэмэх» хэсэгт шинэ талбай нэмэх гурван арга (газрын зураг дээр зурах, миний байршил, файлаас) байна. Баруун доод буланд жижиг туслах (нахиа) дэлгэц дээрх индекс, өөрчлөлт, цаг агаарыг тайлбарлаж, юу хийхийг зөвлөж, асуултад хариулна; шинэ цонх нээгдэхэд үр дүнг халхлахгүй сул зай руу зөөлөн шилжинэ. Туслах нь дүрэмд суурилсан (`js/crop/helper_brain.js`), хиймэл оюун ухааны үйлчилгээ дуудахгүй, дүрэм бүрийн эх сурвалжийг кодын эхэнд бичсэн. / The crop section no longer flies to the fields on entry; "Add a field" in the side panel offers the three ways to add one; a small sprout helper explains the screen, advises and answers questions, and slides to a free spot whenever a window opens. Rule-based, no AI service; sources of each rule of thumb are listed at the top of `js/crop/helper_brain.js`.
 * Өгөгдлийн хэлбэр, тооцооны алхам / Data format and pipeline: [docs/GEE_DATA_FORMAT.md](docs/GEE_DATA_FORMAT.md)
 * Автомат шинэчлэлт асаах / Turn on the daily update: [docs/GEE_SETUP.md](docs/GEE_SETUP.md)
 
@@ -16,7 +17,7 @@
 
 | What is real satellite data | What is a model |
 |---|---|
-| NASA GIBS imagery: MODIS Terra / Aqua true colour, MODIS Deep Blue dust aerosol, VIIRS/MODIS fire detections, flood extent, Landsat + Sentinel-2 surface water and HLS 30 m | Risk scores (Fire Weather Index, dust, flood) and the dust plume use weather and CAMS model data (Open-Meteo), not satellite pixels |
+| NASA GIBS imagery: MODIS Terra / Aqua true colour, MODIS Deep Blue dust aerosol, VIIRS/MODIS fire detections, flood extent, Landsat + Sentinel-2 surface water and HLS 30 m; in the crop section, from zoom 10 on, the EOX Sentinel-2 cloudless 2024 mosaic at 10 m (CC BY-NC-SA 4.0, non-commercial use, attribution on the map) to draw fields on | Risk scores (Fire Weather Index, dust, flood) and the dust plume use weather and CAMS model data (Open-Meteo), not satellite pixels |
 
 # Монгол орны гамшгийн эрсдэлийн хяналт · Mongolia hazard watch
 
@@ -39,6 +40,17 @@ A web page showing flood, wildfire and dust-storm indices for 21 aimags and Ulaa
 ### Vercel дээр (заавал биш)
 
 `vercel.com/new` → энэ репог **Import** → тохиргоог өөрчлөхгүйгээр **Deploy**. `vercel.json` нь `scripts/vercel-build.sh`-ийг ажиллуулж, GitHub Pages-тэй ижил `_site` хавтсыг угсарна (Earth Engine өгөгдлийг `gee-data` салбараас татна). Vercel зөвхөн `main`-д push хийхэд дахин build хийдэг тул өгөгдөл Pages шиг 3 цаг тутам өөрөө шинэчлэгдэхгүй: шинэчлэхийн тулд Vercel → Deployments → **Redeploy**. Репогоос CLI-аар (`vercel deploy`) оруулж болохгүй: сайт ~210 MB, Hobby төлөвлөгөөний CLI хязгаар 100 MB.
+
+### Утас, компьютерт апп болгон суулгах / Install as an app
+
+Сайт PWA тул утас, компьютерт «San Satellite» нэртэй тусдаа апп болж суудаг; дүрс нь хар дээр, Монголын газрын зураг дээгүүр нисэх цагаан хиймэл дагуул.
+The site is a PWA: it installs as an app named San Satellite on a phone or a laptop; its icon is a white satellite over a map of Mongolia, on black.
+
+* **Android, Windows, macOS, Linux (Chrome, Edge, Samsung Internet):** цэс (☰) → **Апп болгон суулгах**, эсвэл хаягийн мөрний суулгах дүрс.
+* **iPhone, iPad:** Safari → **Хуваалцах** → **Нүүр дэлгэцэд нэмэх** (Add to Home Screen). Цэсний товч ч мөн энэ алхмыг харуулна.
+* **Mac Safari 17+:** File → **Add to Dock**.
+
+Файлууд: `manifest.webmanifest`, `sw.js` (сүлжээ эхэлж, хуулбар нь зөвхөн сүлжээгүй үед; `data/` хадгалахгүй), `js/install.js`, `icons/`. Дүрсийг өөрчилбөл `node scripts/build-icons.mjs` ажиллуулж `icons/`-ийг commit хийнэ.
 
 ## Шалгасан байдал / Verification status
 

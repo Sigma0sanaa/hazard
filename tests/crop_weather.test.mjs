@@ -70,6 +70,11 @@ export async function check() {
   yes("frozen day from the answer", (await ok("2026-01-01")) === true && (await ok("2026-01-03")) === false && calls <= 2);
   const down = makeFrozenOn({ ring: [[50.1, 106.2], [50.11, 106.2], [50.11, 106.21]] }, Date.parse("2026-07-10T12:00:00Z"), async () => ({ ok: false, json: async () => ({}) }));
   yes("without weather, November to March count as frozen", (await down("2026-02-10")) === true && (await down("2026-06-10")) === false);
+  // a day picked in the past: the radar looks back from it, but only the real day says what the recent-days request covers
+  const urls = [];
+  const past = makeFrozenOn({ ring: [[50.1, 106.2], [50.11, 106.2], [50.11, 106.21]] }, Date.parse("2025-07-10T12:00:00Z"), async (u) => { urls.push(u); return { ok: false, json: async () => ({}) }; }, Date.parse("2026-12-01T12:00:00Z"));
+  await past("2025-07-01");
+  yes("a picked day long ago is read from the archive, up to that day", urls.length === 1 && urls[0].includes("archive") && urls[0].includes("end_date=2025-07-10"));
   return out;
 }
 
