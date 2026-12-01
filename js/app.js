@@ -27,6 +27,7 @@ import { createVegBox } from "./minedust_vegbox.js";
 import { createViewer } from "./aoi/viewer.js";
 import { createSim3d, LIMITS as LIMITS_3D } from "./sim3d/panel.js";
 import { drawingMark } from "./logo.js";
+import { requireAuth } from "./gate.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -101,7 +102,7 @@ function renderMenus() {
       el("button", { class: "info", type: "button", title: `${t(h)}: ${t("method_of")}`, "aria-label": `${t(h)}: ${t("method_of")}`, text: "i", onclick: () => showMethods(h) }))),
     el("span", { class: "hz-sep", "aria-hidden": "true" }),
     ...SOON.map((h) => el("div", { class: "hz soon" },
-      el("button", { class: "pick", type: "button", title: t("soon"), onclick: () => showSoon(h) }, mark(h), el("span", { text: t("hz_" + h) })))));
+      el("button", { class: "pick", type: "button", title: t("soon"), onclick: () => gate(h, () => showSoon(h)) }, mark(h), el("span", { text: t("hz_" + h) })))));
   $("modes").replaceChildren(...["zones", "soums"].map((m) => el("div", { class: "item" + (state.mode === m ? " on" : "") },
     el("button", { class: "pick", type: "button", "aria-pressed": String(state.mode === m), text: t("mode_" + m), onclick: () => setMode(m) }))),
     el("label", { class: "check risk-switch" }, el("input", { type: "checkbox", checked: state.showRisk, onchange: (e) => setShowRisk(e.target.checked) }), el("span", { text: t("risk_show") })));
@@ -223,6 +224,16 @@ function setMenu(open) {
   renderRail();
 }
 
+/** The "Sign-in required" notice of the parts listed in AUTH_GATE (config.js); the action goes on after "Understood". */
+const gate = (key, next) => requireAuth($("gate"), key, next, { t });
+
+/** The download menu: the notice comes only when it opens, closing it asks nothing. */
+function toggleDownloads() {
+  if (state.menuOpen) setMenu(false);
+  if ($("dl-menu").hidden) gate("download", () => state.downloads.toggle());
+  else state.downloads.toggle();
+}
+
 /** On a narrow screen the settings cover the map, so they fold away while an area is drawn. */
 function toggleDraw() {
   if (state.rect.toggle() === "draw" && window.innerWidth <= 1000 && state.sideOpen) setSide(false);
@@ -242,7 +253,7 @@ function renderRail() {
     results && !state.sideOpen && button(ICON.settings, t("rail_settings"), () => setSide(true)),
     results && button(draw ? ICON.draw : ICON.move, t(draw ? "rail_draw" : "rail_move"), toggleDraw, draw ? "on" : ""),
     results && button("i", t("rail_method"), () => showMethods(state.hazard)),
-    button(ICON.download, t("rail_download"), () => { if (state.menuOpen) setMenu(false); state.downloads.toggle(); }),
+    button(ICON.download, t("rail_download"), toggleDownloads),
     button(ICON.home, t("rail_home"), fitMongolia),
     button(t("lang"), t("lang"), () => { state.lang = state.lang === "mn" ? "en" : "mn"; store.set("hw.lang", state.lang); renderAllText(); state.sim3d?.refreshText(); }),
   ].filter(Boolean));
@@ -742,7 +753,7 @@ async function boot() {
   showSide();
   renderStatic();
   initMap();
-  state.rect = initRectDraw(state.map, { onDone: onBox, onMode: renderRail, isBlocked: () => $("dlg").open });
+  state.rect = initRectDraw(state.map, { onDone: onBox, onMode: renderRail, isBlocked: () => $("dlg").open || $("gate").open });
   state.viewer = createViewer({ t });
   // a finished check is shown alone: the nationwide layer would cover it, and the switch brings it back
   const resultReady = () => {

@@ -39,6 +39,11 @@ export const FIRE_APP_URL = "https://temp-support-478105.projects.earthengine.ap
 /** The Earth Engine App that checks dust over a drawn area with TROPOMI, CAMS and MODIS (gee_app/dust_aoi.js). */
 export const DUST_APP_URL = "https://temp-support-478105.projects.earthengine.app/view/dust-aoi";
 
+/** Parts of the site that show the "Sign-in required" notice before they go on (js/gate.js): crop, pasture and the download
+ * button. It only shows that these parts may later be for authorised users; nothing is checked. To remove the notice from the
+ * site, make this list empty: export const AUTH_GATE = []; */
+export const AUTH_GATE = ["crop", "pasture", "download"];
+
 /** Local clock used for all daily aggregation (Ulaanbaatar, UTC+8). */
 export const TZ = "Asia/Ulaanbaatar";
 export const TZ_OFFSET_HOURS = 8;
