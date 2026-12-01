@@ -1,7 +1,7 @@
 /* Mongolia hazard watch: the map screen. No framework, no build step.
  * Risk zones come from data/gee (written by the Earth Engine pipeline). When a date or the whole dataset is missing,
  * the screen says so and shows no colour: this page never fills a gap with a made-up value. */
-import { CLASSES, DUST_APP_URL, FIRE_APP_URL, FLOOD_APP_URL, GIBS, MONGOLIA_BBOX, classesFor } from "./config.js";
+import { CLASSES, DUST_APP_URL, FIRE_APP_URL, FLOOD_APP_URL, GIBS, MONGOLIA_BBOX, PALETTES, classesFor } from "./config.js";
 import { SOURCES } from "./sources.js";
 import { T } from "./i18n.js";
 import { U } from "./ui_text.js";
@@ -109,9 +109,56 @@ function renderMenus() {
       el("button", { class: "pick", type: "button", "aria-pressed": String(Boolean(state.crop)), onclick: () => (state.crop ? toggleCrop() : gate("crop", toggleCrop)) }, mark("crop"), el("span", { text: t("hz_crop") }))),
     ...SOON.map((h) => el("div", { class: "hz soon" },
       el("button", { class: "pick", type: "button", title: t("soon"), onclick: () => gate(h, () => showSoon(h)) }, mark(h), el("span", { text: t("hz_" + h) })))));
+  placeNotch();
   $("modes").replaceChildren(...["zones", "soums"].map((m) => el("div", { class: "item" + (state.mode === m ? " on" : "") },
     el("button", { class: "pick", type: "button", "aria-pressed": String(state.mode === m), text: t("mode_" + m), onclick: () => setMode(m) }))),
     el("label", { class: "check risk-switch" }, el("input", { type: "checkbox", checked: state.showRisk, onchange: (e) => setShowRisk(e.target.checked) }), el("span", { text: t("risk_show") })));
+}
+
+/** Floating notch (css/app.css): the dot moves under the chosen item and takes its icon. The first choice appears in place,
+ * a new one slides there with a hop; with nothing chosen the notch closes and the dot shrinks away. */
+let notchKey = null;
+function placeNotch() {
+  const bar = $("hazbar"), row = $("hz-scroll"), dot = $("hz-dot").firstElementChild;
+  if (!row.dataset.wired) {
+    row.dataset.wired = "1";
+    row.addEventListener("scroll", () => bar.style.setProperty("--sx", row.scrollLeft + "px"), { passive: true });
+    window.addEventListener("resize", () => { bar.classList.add("jump"); placeNotch(); void getComputedStyle(bar).getPropertyValue("--nx"); bar.classList.remove("jump"); });
+  }
+  const key = state.hazard ?? (state.crop ? "crop" : null);
+  const pick = key ? $("hazards").querySelector(".hz.on > .pick") : null;
+  bar.classList.toggle("picked", Boolean(pick));
+  if (!pick) { bar.style.setProperty("--nr", "0px"); notchKey = null; return; }
+  const r = pick.getBoundingClientRect(), o = row.getBoundingClientRect();
+  const x = r.left - o.left + row.scrollLeft + r.width / 2;
+  if (notchKey === null) { // appear in place: no slide from the edge
+    bar.classList.add("jump");
+    bar.style.setProperty("--nx", x + "px");
+    void getComputedStyle(bar).getPropertyValue("--nx");
+    bar.classList.remove("jump");
+  } else bar.style.setProperty("--nx", x + "px");
+  bar.style.setProperty("--nr", "calc(var(--dot) / 2 + 4px)");
+  bar.style.setProperty("--sx", row.scrollLeft + "px");
+  if (key !== notchKey) {
+    dot.innerHTML = HAZARD_ICON[key];
+    if (notchKey !== null) { dot.classList.remove("hop"); void dot.offsetWidth; dot.classList.add("hop"); }
+  }
+  notchKey = key;
+  const seen = x - row.scrollLeft;
+  if (seen < 24 || seen > row.clientWidth - 24) row.scrollTo({ left: x - row.clientWidth / 2, behavior: "smooth" });
+}
+
+/** The panels, buttons and bars that come with a choice take a dim tint of its colour (the strong step of its map palette)
+ * and stay as see-through as before: only the colour of the glass changes, not its opacity. */
+const TINT = { ...Object.fromEntries(Object.entries(PALETTES).map(([k, p]) => [k, p[3]])), crop: "#b8892a" };
+function applyTint() {
+  const key = state.hazard ?? (state.crop ? "crop" : null), s = document.body.style;
+  if (!key || !TINT[key]) { ["--hz", "--glass", "--glass-strong"].forEach((v) => s.removeProperty(v)); return; }
+  const hex = TINT[key], mix = (i, base) => Math.round(base + (parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16) - base) * 0.3);
+  const rgb = `${mix(0, 20)}, ${mix(1, 24)}, ${mix(2, 28)}`; // 30% of the colour over the glass's own rgb(20, 24, 28)
+  s.setProperty("--hz", hex);
+  s.setProperty("--glass", `rgba(${rgb}, .56)`);
+  s.setProperty("--glass-strong", `rgba(${rgb}, .78)`);
 }
 
 function renderLegend() {
@@ -298,6 +345,7 @@ function renderScreen() {
   applyBorders();
   renderBorders();
   $("t-hazards").textContent = t(results ? "hazards" : "pick_hazard");
+  applyTint();
   renderMenus();
   renderLegend();
   renderRail();

@@ -38,9 +38,14 @@
 </section>
 <div id="map" role="application" aria-label="Газрын зураг"></div>
 
-<nav id="hazbar" class="hazbar glass" aria-labelledby="t-hazards">
-  <span id="t-hazards" class="hz-cap"></span>
-  <div id="hazards" class="hz-row"></div>
+<!-- the chosen hazard leaves the bar: its icon floats in a dot under the bar's edge, in a notch cut out of the glass -->
+<nav id="hazbar" class="hazbar" aria-labelledby="t-hazards">
+  <div class="hz-bg glass" aria-hidden="true"></div>
+  <div id="hz-scroll" class="hz-scroll">
+    <span id="t-hazards" class="hz-cap"></span>
+    <div id="hazards" class="hz-row"></div>
+    <span id="hz-dot" class="hz-dot" aria-hidden="true"><span class="hz-dot-in"></span></span>
+  </div>
 </nav>
 
 <aside id="side" class="side glass">
