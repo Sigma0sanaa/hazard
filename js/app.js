@@ -1,7 +1,7 @@
 /* Mongolia hazard watch: the map screen. No framework, no build step.
  * Risk zones come from data/gee (written by the Earth Engine pipeline). When a date or the whole dataset is missing,
  * the screen says so and shows no colour: this page never fills a gap with a made-up value. */
-import { CLASSES, DUST_APP_URL, FIRE_APP_URL, FLOOD_APP_URL, GIBS, MONGOLIA_BBOX, PALETTES, classesFor } from "./config.js";
+import { CLASSES, DUST_APP_URL, FIRE_APP_URL, FLOOD_APP_URL, GIBS, MAP_MAX_BOUNDS, MONGOLIA_BBOX, PALETTES, classesFor } from "./config.js";
 import { SOURCES } from "./sources.js";
 import { T } from "./i18n.js";
 import { U } from "./ui_text.js";
@@ -30,7 +30,7 @@ import { createViewer } from "./aoi/viewer.js";
 import { createSim3d, LIMITS as LIMITS_3D } from "./sim3d/panel.js";
 import { drawingMark } from "./logo.js";
 import { requireAuth } from "./gate.js";
-import { startIntro } from "./intro.js";
+import { firstViewPadding, introMapReady } from "./intro.js";
 import { initInstall, renderInstall } from "./install.js";
 
 const $ = (id) => document.getElementById(id);
@@ -773,13 +773,13 @@ function fitMongolia() {
   // A page loading in a hidden tab has a map of size zero, where fitBounds fails and would stop the whole start-up.
   const size = state.map.getSize();
   if (size.x < 160 || size.y < 200) { state.map.setView([(s + n) / 2, (w + e) / 2], 5); return; }
-  // Keep the country clear of the menu on the left and the day picker below.
-  const wide = window.innerWidth > 1000;
-  state.map.fitBounds([[s, w], [n, e]], { paddingTopLeft: [wide ? 270 : 10, 70], paddingBottomRight: [wide ? 70 : 10, 110] });
+  // Keep the country clear of the menu on the left and the day picker below; the opening (js/intro.js) draws the same view.
+  const { tl, br } = firstViewPadding(window.innerWidth);
+  state.map.fitBounds([[s, w], [n, e]], { paddingTopLeft: tl, paddingBottomRight: br });
 }
 
 function initMap() {
-  state.map = window.L.map("map", { minZoom: 4, maxBounds: [[30, 65], [62, 145]], zoomSnap: 0.25, zoomControl: false });
+  state.map = window.L.map("map", { minZoom: 4, maxBounds: MAP_MAX_BOUNDS, zoomSnap: 0.25, zoomControl: false });
   fitMongolia();
   state.map.attributionControl.setPrefix(t("copyright")); // the author, always visible at the bottom right of the map
   state.map.on("mousemove", (e) => {
@@ -817,7 +817,7 @@ function wire() {
 
 /** What the results need. The opening image does not wait for any of it. */
 async function loadBasics() {
-  state.outline = await (state.outlineP ??= loadOutline());
+  state.outline = await loadOutline();
   try { state.manifest = await loadManifest(); }
   catch (e) { console.error(e); state.loadError = e.message; }
   renderStatic();
@@ -833,8 +833,7 @@ async function boot() {
   showSide();
   renderStatic();
   initMap();
-  // the opening: the mark settles at the middle of the country while its border draws itself where the map shows it
-  try { startIntro({ map: state.map, outline: (state.outlineP = loadOutline()) }); } catch (e) { console.error(e); $("intro")?.remove(); } // never stops the start-up
+  introMapReady(); // the opening (js/intro.js) may lift its veil onto the map
   state.rect = initRectDraw(state.map, { onDone: onBox, onMode: renderRail, isBlocked: () => $("dlg").open || $("gate").open });
   state.viewer = createViewer({ t });
   state.cropPanel = createCropPanel({ map: state.map, root: $("crop-app"), getLang: () => state.lang, busy,

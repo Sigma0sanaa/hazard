@@ -32,6 +32,8 @@ export const MONGOLIA_BBOX = [41.5, 87.5, 52.3, 120.0];
 /** Middle of the country on the map ([lat, lon]): the area centroid of data/mongolia.geojson in Web Mercator, where the mark of the
  * opening settles (js/intro.js). Checked against the outline by tests/intro.test.mjs. */
 export const INTRO_CENTER = [46.971, 103.034];
+/** How far the map may be moved ([[south, west], [north, east]]); the opening keeps its first view inside it as the map does. */
+export const MAP_MAX_BOUNDS = [[30, 65], [62, 145]];
 
 /** The Earth Engine App that maps a flood inside a drawn area at 10-30 m (gee_app/flood_aoi.js, published from the Code Editor). */
 export const FLOOD_APP_URL = "https://temp-support-478105.projects.earthengine.app/view/flood-aoi";

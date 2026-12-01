@@ -26,12 +26,15 @@
 <meta name="twitter:card" content="summary">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="css/app.css">
-<script>try { if (sessionStorage.getItem("hw.intro") === "1") document.documentElement.classList.add("no-intro"); } catch (e) {} /* the opening plays once per tab */</script>
+<link rel="modulepreload" href="js/logo.js">
+<link rel="modulepreload" href="js/config.js">
+<link rel="modulepreload" href="js/intro_outline.js">
 <link rel="stylesheet" href="css/crop.css">
 </head>
 <body class="bare">
-<!-- the opening (js/intro.js): a dark veil from the first paint; css/app.css lifts it alone if the scripts never run -->
+<!-- the opening (js/intro.js), at the first paint: it does not wait for Leaflet or the app; css/app.css lifts the veil alone if it never runs -->
 <div id="intro" class="intro" aria-hidden="true"></div>
+<script type="module" async src="js/intro.js"></script>
 <!-- what the site is, in words: read by screen readers and search engines before the map loads; not shown on screen -->
 <section class="sr-only" aria-label="Сайтын тухай">
   <h1>Монгол орны гамшгийн эрсдэлийн хяналт</h1>
