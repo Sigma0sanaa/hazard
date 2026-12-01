@@ -40,7 +40,7 @@ Layers publish with different delays; the page uses the selected UTC date (defau
 
 ## Base maps
 
-Keyless tile layers selectable besides the NASA GIBS imagery (`js/config.js`, `BASEMAPS`). Read 2026-12-01.
+Keyless tile layers selectable besides the NASA GIBS imagery (the first three entries of `GIBS.layers` in `js/config.js`). Read 2026-12-01.
 
 | Key | Tiles | Terms / credit | Notes |
 |---|---|---|---|
@@ -50,7 +50,8 @@ Keyless tile layers selectable besides the NASA GIBS imagery (`js/config.js`, `B
 
 **Open checks after deploy:**
 
-- CORS headers of OpenTopoMap and EOX tiles (needed for downloads, which read tiles into a canvas). If missing, downloads fall back to MODIS Terra and say so. Confirm in a browser.
+- CORS headers of OpenTopoMap and EOX tiles. Missing CORS affects downloads only (they read tiles into a canvas): a download then falls back to MODIS Terra and says so. The on-screen map does not depend on it (its tiles are requested without `crossOrigin`). Confirm in a browser.
+- Risk colours on a light base: hazard zones and borders over OSM and topo, whether the risk palette stays legible and the white border edge shows; add a per-base risk opacity only if needed (spec item 6).
 - Whether tiles load from the live site (Referer accepted by all three servers).
 
 **Not used:** Google Map Tiles (API key and billing account needed); CARTO basemaps (API key required now, free non-commercial tier 5M tiles/month; sources disagree on the date: a README says "since 2025", [handsondataviz.org](https://handsondataviz.org/carto-basemaps-api-key.html) says enforcement from 2026-09-25; planned as a later step); Esri World Imagery (keyless terms not confirmed).

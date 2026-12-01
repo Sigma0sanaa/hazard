@@ -5,7 +5,7 @@ import { CLASSES, DUST_APP_URL, FIRE_APP_URL, FLOOD_APP_URL, GIBS, MONGOLIA_BBOX
 import { SOURCES } from "./sources.js";
 import { T } from "./i18n.js";
 import { U } from "./ui_text.js";
-import { firstDate, hasDay, initialBase, lastDay, makeLayer, newestImageDate, periodStart, thumbUrl, tilesFailing, utcDate, versionAt } from "./gibs.js";
+import { firstDate, hasDay, initialBase, lastDay, makeLayer, newestImageDate, overlayMaxZoom, periodStart, thumbUrl, tilesFailing, utcDate, versionAt } from "./gibs.js";
 import { initTools } from "./tools.js";
 import { decode, loadCube, loadDaily, loadManifest } from "./dataset.js";
 import { dzudParts, inSeason, loadDzudDay } from "./dzud.js";
@@ -274,7 +274,7 @@ function renderBaseMenu() {
     return b;
   };
   const had = m.contains(document.activeElement) ? document.activeElement.dataset?.key : null; // the re-render must not drop the focus
-  m.replaceChildren(el("p", { class: "cap sub", text: t("rail_basemap") }), el("div", { class: "bm-grid" }, ...[on, "topo", "osm", "s2cloudless"].map(card)));
+  m.replaceChildren(el("p", { class: "cap sub", text: t("rail_basemap") }), el("div", { class: "bm-grid" }, ...[on, "topo", "osm", "s2cloudless"].map(card)), el("p", { class: "bm-credit", text: t("bm_credit") }));
   if (had) (m.querySelector(`[data-key="${had}"]`) ?? m.querySelector(".bm-card"))?.focus();
 }
 /** Escape: close the picker, and hand the focus back to its rail button when it was inside. */
@@ -388,13 +388,18 @@ function initSatState() {
   for (const l of GIBS.layers) state.sat[l.key] = { on: l.kind === "base" ? l.key === first : false, layer: null, date: null };
 }
 
+const currentBase = () => GIBS.layers.find((l) => l.kind === "base" && state.sat[l.key]?.on);
+
 function applySat(key) {
   const def = versionAt(GIBS.layers.find((l) => l.key === key), state.date), st = state.sat[key];
   if (!st.on || !def) { st.layer?.remove(); return; }
-  if (!st.layer || (!def.static && st.date !== state.date)) {
+  // An overlay is drawn as deep as the base map under it allows, so it is made again when the base changes that limit.
+  const mz = def.kind === "base" ? null : overlayMaxZoom(currentBase());
+  if (!st.layer || (!def.static && st.date !== state.date) || st.maxZoom !== mz) {
     st.layer?.remove();
-    st.layer = makeLayer(window.L, def, state.date);
+    st.layer = makeLayer(window.L, def, state.date, { maxZoom: mz ?? 12 });
     st.date = state.date;
+    st.maxZoom = mz;
     if (def.static) watchTiles(key, st.layer);
   }
   if (!state.map.hasLayer(st.layer)) st.layer.addTo(state.map);
@@ -403,6 +408,7 @@ function applySat(key) {
 /** A map server that is down answers every tile with an error: after enough of them, say so and offer MODIS. */
 function watchTiles(key, layer) {
   const n = { loaded: 0, failed: 0 };
+  layer.on("add", () => { n.loaded = 0; n.failed = 0; }); // coming back to this map: judge the server as it is now
   const check = () => { if (tilesFailing(n) && state.sat[key].on && state.baseFail !== key) { state.baseFail = key; updateNotice(); } };
   layer.on("tileload", () => { n.loaded++; });
   layer.on("tileerror", () => { n.failed++; check(); });
@@ -415,6 +421,7 @@ function setBase(key) {
     if (want !== st.on) { st.on = want; if (!want) st.layer?.remove(); }
   }
   applySat(key);
+  for (const l of GIBS.layers) if (l.kind !== "base" && state.sat[l.key].on) applySat(l.key); // overlays follow the base's zoom limit
   updateNotice();
 }
 
@@ -514,7 +521,7 @@ function paint() {
 function updateNotice() {
   const hn = hazardNote();
   if (hn || !state.baseFail) { notice(hn ?? state.imgNote); return; }
-  notice(t("bm_fail").replace("{s}", layerName("layer_" + state.baseFail)), { label: t("bm_back"), run: () => { pickBase("truecolor_terra"); renderSat(); } });
+  notice(t("bm_fail").replace("{s}", layerName("layer_" + state.baseFail)), { label: t("bm_back"), run: () => { pickBase("truecolor_terra"); renderSat(); renderBaseMenu(); } });
 }
 function hazardNote() {
   if (!state.hazard) return null;
@@ -799,6 +806,8 @@ function initMap() {
   state.map = window.L.map("map", { minZoom: 4, maxBounds: [[30, 65], [62, 145]], zoomSnap: 0.25, zoomControl: false });
   fitMongolia();
   state.map.attributionControl.setPrefix(t("copyright")); // the author, always visible at the bottom right of the map
+  // The credits of the base map must stay readable: on a phone the day picker is lifted by their height (--attr-h, app.css).
+  new ResizeObserver(([e]) => document.documentElement.style.setProperty("--attr-h", Math.ceil(e.target.getBoundingClientRect().height) + "px")).observe(state.map.attributionControl.getContainer());
   state.map.on("mousemove", (e) => {
     const p = state.risk?.sample(e.latlng.lat, e.latlng.lng);
     const pos = `${dms(e.latlng.lat, "N", "S")}  ${dms(e.latlng.lng, "E", "W")}`;

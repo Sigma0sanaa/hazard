@@ -1,6 +1,6 @@
 /* Which satellite serves a layer on a day. check() is plain JavaScript so it also runs in a browser where Node is not installed. */
 import { GIBS } from "../js/config.js";
-import { firstDate, hasDay, initialBase, nativeZoom, thumbUrl, tilesFailing, tileTemplate, versionAt } from "../js/gibs.js";
+import { firstDate, hasDay, initialBase, makeLayer, nativeZoom, overlayMaxZoom, thumbUrl, tilesFailing, tileTemplate, versionAt } from "../js/gibs.js";
 
 const layer = (key) => GIBS.layers.find((l) => l.key === key);
 
@@ -50,6 +50,14 @@ export function check() {
   same("a few failures are not a failure", tilesFailing({ loaded: 0, failed: 7 }), false);
   same("most tiles failing", tilesFailing({ loaded: 3, failed: 8 }), true);
   same("most tiles loading", tilesFailing({ loaded: 20, failed: 9 }), false);
+  const fake = { tileLayer: Object.assign((url, o) => ({ url, o }), { wms: (url, o) => ({ url, o }) }) };
+  same("overlay on a gibs base stops at 12", overlayMaxZoom(layer("truecolor_terra")), 12);
+  same("overlay on topo follows topo", overlayMaxZoom(topo), 17);
+  same("overlay on osm follows osm", overlayMaxZoom(osm), 18);
+  same("wms overlay gets the base limit", makeLayer(fake, layer("fire_viirs"), "2026-12-01", { maxZoom: 17 }).o.maxZoom, 17);
+  same("overlay defaults to 12", makeLayer(fake, layer("fire_viirs"), "2026-12-01").o.maxZoom, 12);
+  same("static display tiles ask no CORS", makeLayer(fake, topo, "2026-12-01").o.crossOrigin, undefined);
+  same("gibs tiles still ask CORS", makeLayer(fake, layer("truecolor_terra"), "2026-12-01").o.crossOrigin, "anonymous");
   for (const l of [topo, osm, s2]) same(`${l.key} credits its source`, Boolean(l.attribution && l.source && l.sensor), true);
   return out;
 }

@@ -74,7 +74,10 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
   }
 
   const sourceOf = (b) => b.source ?? "NASA GIBS";
-  const imageFacts = (b) => ({ project: "Mongolia Hazard Watch", product: "Satellite image, no risk calculation", sensor: b.sensor, obs_date: imgDate(b), source: sourceOf(b) });
+  /** OpenTopoMap and OpenStreetMap are maps, not satellite images (no resolution, no date): their files say so. */
+  const isMap = (b) => Boolean(b?.static && b.res === "—");
+  const imgTitle = (b) => (isMap(b) ? "x_map_title" : "x_image_title");
+  const imageFacts = (b) => ({ project: "Mongolia Hazard Watch", product: isMap(b) ? "Map, no risk calculation" : "Satellite image, no risk calculation", sensor: b.sensor, ...(isMap(b) ? {} : { obs_date: imgDate(b) }), source: sourceOf(b) });
 
   const summaryEn = (c) => {
     const f = facts(c);
@@ -112,7 +115,8 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
   }
 
   function imageLines(c, b, fellBack = false) {
-    const lines = [{ text: fill("x_image", { s: b.sensor, d: imgDate(b) }), strong: true }, { text: fill("x_image_src", { r: b.res, src: sourceOf(b) }) }, ...plumeLines(c)];
+    const lines = isMap(b) ? [{ text: fill("x_map", { s: b.sensor }), strong: true }, { text: fill("x_base_src", { src: sourceOf(b) }) }, ...plumeLines(c)]
+      : [{ text: fill("x_image", { s: b.sensor, d: imgDate(b) }), strong: true }, { text: fill("x_image_src", { r: b.res, src: sourceOf(b) }) }, ...plumeLines(c)];
     if (fellBack) lines.push({ text: t("x_base_fallback"), warn: true });
     if (c.plume) lines.push({ text: t("x_not_official"), warn: true });
     return lines;
@@ -130,8 +134,8 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
     const risky = Boolean(c.day);
     return drawMap({
       map: state.map, base, date: state.date, clean,
-      title: t(risky ? "title" : "x_image_title"),
-      subtitle: risky ? [`${t(state.hazard)} · ${state.date}`, c.s ? c.s.label : t("x_view")] : [`${base.sensor} · ${imgDate(base)}`],
+      title: t(risky ? "title" : imgTitle(base)),
+      subtitle: risky ? [`${t(state.hazard)} · ${state.date}`, c.s ? c.s.label : t("x_view")] : [isMap(base) ? base.sensor : `${base.sensor} · ${imgDate(base)}`],
       risk: risky && state.mode === "zones" ? { canvas: state.risk.canvas, box: state.risk.box } : null,
       soums: risky && state.mode === "soums" && state.soums ? state.soums.features.map((f) => { const v = state.soumLayer.score(f); return { geometry: f.geometry, color: v === null || v === undefined ? "#555" : classOf(v).color }; }) : null,
       borders: borders(), plume: c.plume, selection: c.s ? { box: c.s.box, geom: c.s.geom } : null,
@@ -153,7 +157,7 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
   const asGisImage = async (c) => ({ base: `${fileBase(c)}_gis`, ...(await placedImage(c, "jpg", true)) });
   async function asPdf(c) {
     const { canvas, base } = await mapCanvas(c), jpeg = await bytesOf(await toJpeg(canvas));
-    return { ...(await single(`${fileBase(c)}.pdf`, pdfFromJpeg(jpeg, canvas.width, canvas.height, { title: t(c.day ? "title" : "x_image_title"), subject: c.day ? summaryHere(c) : `${base.sensor}, ${imgDate(base)}` }))), shown: base };
+    return { ...(await single(`${fileBase(c)}.pdf`, pdfFromJpeg(jpeg, canvas.width, canvas.height, { title: t(c.day ? "title" : imgTitle(base)), subject: c.day ? summaryHere(c) : isMap(base) ? base.sensor : `${base.sensor}, ${imgDate(base)}` }))), shown: base };
   }
   /** The map as one georeferenced file, with no companions to lose. */
   async function asMapTif(c) {
@@ -288,7 +292,7 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
     const shown = drawn ?? baseLayer(); // hazard files that draw no map (grids, tables) credit no base
     const L = [], pair = (k, v) => L.push(`${t(k)}: ${v}`), section = (k) => L.push("", t(k).toUpperCase(), "-".repeat(46));
     const num = (v) => v.toLocaleString("en-US"), part = (v) => (typeof v === "number" ? `±${v.toFixed(1)}` : t("u_none"));
-    L.push(t(c.day ? "title" : "x_image_title").toUpperCase(), "=".repeat(46));
+    L.push(t(c.day ? "title" : imgTitle(shown)).toUpperCase(), "=".repeat(46));
     if (c.day) {
       const d = c.day, b = d.budget, at = b.missing.length ? "≥" : "", all = classes(), v = c.m.verification?.[state.hazard], pct = relative(b.U, d.mean);
       const nameAt = (x) => classLabel(all.find((k) => Math.min(Math.max(x, 0), 100) < k.max).key);
@@ -337,10 +341,8 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
       if (isDzud(state)) L.push(t("n_fields_dzud"));
     } else {
       const b = shown;
-      pair("n_date", state.date);
-      pair("n_file", what);
-      pair("n_sensor", `${b.sensor}, ${b.res}`);
-      L.push("", t("n_image"));
+      if (isMap(b)) { pair("n_file", what); pair("n_map", b.sensor); }
+      else { pair("n_date", state.date); pair("n_file", what); pair("n_sensor", `${b.sensor}, ${b.res}`); L.push("", t("n_image")); }
     }
     if (c.plume) {
       section("dl_plume");
@@ -364,7 +366,7 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
     L.push(t("n_unzip"));
     for (const [re, key] of [[/\.tif$/, "n_open_tif"], [/\.shp$/, "n_open_shp"], [/\.csv$/, "n_open_csv"], [/\.(jpg|png)$/, "n_open_img"], [/\.km[lz]$/, "n_open_kml"], [/\.geojson$/, "n_open_json"]]) if (has(re)) L.push(t(key));
     section("n_sources");
-    L.push(c.day ? t("x_grid") : fill("x_image_src", { r: shown.res, src: sourceOf(shown) }));
+    L.push(c.day ? t("x_grid") : isMap(shown) ? fill("x_base_src", { src: sourceOf(shown) }) : fill("x_image_src", { r: shown.res, src: sourceOf(shown) }));
     if (c.day && drawn?.static) L.push(fill("x_base_src", { src: shown.source }));
     if (c.day) pair("n_version", c.m.generated_at);
     L.push("", t("footer"), t("copyright"));
@@ -456,7 +458,7 @@ export function initDownloads({ box, state, t, frameNow, uFrameNow, classOf, cla
       if (c.s) rows.push(row("dl_report", [["JSON", asReport]]));
       rows.push(row(c.s ? "dl_all" : "dl_view", [["ZIP", asBundle]]));
     }
-    const scope = c.day ? `${t(state.hazard)} · ${state.date} · ${c.s ? t("x_sel") : t("x_view")}` : `${baseLayer().sensor} · ${imgDate()}`;
+    const scope = c.day ? `${t(state.hazard)} · ${state.date} · ${c.s ? t("x_sel") : t("x_view")}` : (isMap(baseLayer()) ? baseLayer().sensor : `${baseLayer().sensor} · ${imgDate()}`);
     message.textContent = "";
     box.replaceChildren(el("p", { class: "dl-scope", text: scope }), el("p", { class: "dl-note", text: t(c.day && !c.s ? "dl_pick" : "dl_note") }), ...rows, message);
   }
