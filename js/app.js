@@ -378,6 +378,7 @@ async function pickBase(key) {
   setBase(key);
   store.set("hw.base", key);
   state.downloads?.refresh();
+  checkSat(); // the image notes belong to the daily layers: they go off over a static map and come back with MODIS
   const def = GIBS.layers.find((l) => l.key === key);
   if (def.static) return;
   if (state.hazard) return;
@@ -428,7 +429,7 @@ async function runSatCheck() {
   }));
   if (token !== state.satToken) return;
   const base = GIBS.layers.find((l) => l.kind === "base" && state.sat[l.key].on);
-  let note = notes[0] ?? (state.bootFallback === date ? t("img_fallback").replace("{d}", date) : null);
+  let note = base?.static ? null : notes[0] ?? (state.bootFallback === date ? t("img_fallback").replace("{d}", date) : null);
   if (!note && base && !base.static && !base.steady && date === utcDate(0) && (await newestImageDate(base)) !== date) note = t("img_partial");
   if (token !== state.satToken) return;
   state.imgNote = note;
