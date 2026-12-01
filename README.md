@@ -42,8 +42,8 @@ A web page showing flood, wildfire and dust-storm indices for 21 aimags and Ulaa
 
 ### Утас, компьютерт апп болгон суулгах / Install as an app
 
-Сайт PWA тул утас, компьютерт тусдаа апп болж суудаг; нүүр дэлгэцийн дүрс нь тооцоолох үед гардаг S тэмдэг, ногоон дээр алтан шаргал өнгөтэй.
-The site is a PWA: it installs as an app on a phone or a laptop, with the S mark of the computing screen in gold on green as its icon.
+Сайт PWA тул утас, компьютерт «San Satellite» нэртэй тусдаа апп болж суудаг; дүрс нь хар дээр, Монголын газрын зураг дээгүүр нисэх цагаан хиймэл дагуул.
+The site is a PWA: it installs as an app named San Satellite on a phone or a laptop; its icon is a white satellite over a map of Mongolia, on black.
 
 * **Android, Windows, macOS, Linux (Chrome, Edge, Samsung Internet):** цэс (☰) → **Апп болгон суулгах**, эсвэл хаягийн мөрний суулгах дүрс.
 * **iPhone, iPad:** Safari → **Хуваалцах** → **Нүүр дэлгэцэд нэмэх** (Add to Home Screen). Цэсний товч ч мөн энэ алхмыг харуулна.

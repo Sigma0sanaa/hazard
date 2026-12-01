@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "Монгол орны гамшгийн эрсдэлийн хяналт",
-  "short_name": "Гамшиг",
+  "name": "San Satellite",
+  "short_name": "San Satellite",
   "description": "Монгол орны үер, ой хээрийн түймэр, шороон шуурга, зудын эрсдэлийг хиймэл дагуулын өгөгдлөөр харуулах газрын зураг. Mongolia flood, wildfire, dust storm and dzud risk map.",
   "lang": "mn",
   "dir": "ltr",
@@ -9,7 +9,7 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#14573A",
+  "background_color": "#000000",
   "theme_color": "#0b0f13",
   "categories": ["weather", "utilities", "education"],
   "icons": [

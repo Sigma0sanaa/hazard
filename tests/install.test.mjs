@@ -3,7 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
 import { installWay } from "../js/install.js";
-import { ICONS } from "../scripts/build-icons.mjs";
+import vm from "node:vm";
+import { ICONS, LAYOUT, drawnPoints, loadOutline } from "../scripts/build-icons.mjs";
 
 const root = new URL("../", import.meta.url);
 const read = (f) => readFileSync(new URL(f, root));
@@ -16,7 +17,8 @@ function pngSize(buf) {
 
 test("manifest has what Chrome, Edge and Android need to install", () => {
   const m = JSON.parse(read("manifest.webmanifest"));
-  assert.ok(m.name && m.short_name && m.short_name.length <= 12);
+  assert.equal(m.name, "San Satellite");
+  assert.equal(m.short_name, "San Satellite");
   assert.equal(m.start_url, "./"); // relative: the site lives at /hazard/ on GitHub Pages and at / on Vercel
   assert.equal(m.scope, "./");
   assert.ok(["standalone", "fullscreen", "minimal-ui"].includes(m.display));
@@ -33,11 +35,9 @@ test("every icon file has its size", () => {
   for (const { file, size } of ICONS) assert.deepEqual(pngSize(read("icons/" + file)), [size, size], file);
 });
 
-test("the maskable mark stays inside the safe circle (radius 40% of the width)", () => {
-  const { h } = ICONS.find((i) => i.file === "icon-maskable-512.png");
-  const w = (h * 464.4) / 515.5; // the mark's box keeps its proportions
-  const corner = Math.hypot(w / 2, h / 2); // even the corners of its box
-  assert.ok(corner <= 0.4 * 512, `${corner.toFixed(1)} > ${0.4 * 512}`);
+test("the maskable icon keeps every drawn point inside the safe circle (radius 40% of the width)", async () => {
+  const far = Math.max(...drawnPoints(await loadOutline(), LAYOUT.maskable).map(([x, y]) => Math.hypot(x - 256, y - 256)));
+  assert.ok(far <= 0.4 * 512, `${far.toFixed(1)} > ${0.4 * 512}`);
 });
 
 test("the page links the manifest and the icons, and both deploys publish them", () => {
@@ -48,10 +48,59 @@ test("the page links the manifest and the icons, and both deploys publish them",
   }
 });
 
-test("the service worker leaves data and other hosts alone", () => {
-  const sw = read("sw.js").toString();
-  assert.match(sw, /SKIP = \/\\\/\(data\|docs\)\\\/\//);
-  assert.match(sw, /url\.origin !== self\.location\.origin/);
+/** Runs sw.js in a bare worker scope with a fake cache store. `failAdd` makes storing the start files fail. */
+function loadWorker({ failAdd = false } = {}) {
+  const on = {}, store = new Map([["hw-shell-v0", new Map()]]), log = { skipWaiting: 0 };
+  const cache = (name) => {
+    if (!store.has(name)) store.set(name, new Map());
+    const m = store.get(name);
+    return {
+      addAll: async (urls) => { if (failAdd) throw new TypeError("network"); urls.forEach((u) => m.set(String(u), 1)); },
+      add: async (u) => { m.set(String(u), 1); },
+      match: async (u) => m.get(String(u)),
+      put: async (u) => { m.set(String(u), 1); },
+    };
+  };
+  const self = {
+    location: new URL("https://site.test/hazard/sw.js"),
+    addEventListener: (t, f) => { on[t] = f; },
+    skipWaiting: () => { log.skipWaiting++; },
+    clients: { claim: async () => {} },
+  };
+  const caches = { open: async (n) => cache(n), keys: async () => [...store.keys()], delete: async (n) => store.delete(n), match: async () => undefined };
+  vm.runInNewContext(read("sw.js").toString(), { self, caches, URL, fetch: async () => { throw new Error("offline"); }, Promise });
+  /** Fires an event and waits for what it asked to wait for. */
+  const fire = async (type, extra = {}) => { const waits = []; on[type]({ waitUntil: (p) => waits.push(p), ...extra }); return Promise.allSettled(waits); };
+  return { on, store, log, fire };
+}
+
+test("a worker that cannot store the start files does not take over, and the old copy stays", async () => {
+  const w = loadWorker({ failAdd: true });
+  const [r] = await w.fire("install");
+  assert.equal(r.status, "rejected"); // the browser keeps the worker already running
+  assert.equal(w.log.skipWaiting, 0);
+  assert.ok(w.store.has("hw-shell-v0"));
+});
+
+test("a worker that stored the start files takes over and removes the old copy", async () => {
+  const w = loadWorker();
+  const [r] = await w.fire("install");
+  assert.equal(r.status, "fulfilled");
+  assert.equal(w.log.skipWaiting, 1);
+  await w.fire("activate");
+  assert.ok(!w.store.has("hw-shell-v0"));
+});
+
+test("the scripts and styles of the first visit are kept, data and other hosts are not", async () => {
+  const w = loadWorker();
+  await w.fire("install");
+  await w.fire("message", { data: { type: "keep", urls: [
+    "https://site.test/hazard/js/app.js", "https://site.test/hazard/css/app.css",
+    "https://site.test/hazard/data/gee/manifest.json", "https://tiles.example/1/2/3.png", "not a url::",
+  ] } });
+  const kept = [...w.store.get("hw-shell-v1").keys()];
+  assert.ok(kept.includes("https://site.test/hazard/js/app.js") && kept.includes("https://site.test/hazard/css/app.css"));
+  assert.ok(!kept.some((u) => u.includes("/data/") || u.includes("tiles.example")));
 });
 
 test("which way the install button offers", () => {

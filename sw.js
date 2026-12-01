@@ -9,8 +9,21 @@ const CACHE = "hw-shell-v1";
 const SHELL = ["./", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/icon.svg"];
 const SKIP = /\/(data|docs)\//;
 
+// If the start files cannot be stored, the install fails and the worker already running (with its own copy) stays in charge;
+// the browser tries again at a later visit. Only a worker that holds a whole copy takes over and removes the old one.
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+
+/** Whether a same-site address is part of the app (not data, not docs). */
+const own = (url) => url.origin === self.location.origin && !SKIP.test(url.pathname);
+
+// The page sends the scripts and styles it loaded before this worker was in charge (the first visit), so the very first
+// launch of the installed app without a network still finds them. Each is stored on its own: one that fails is left out.
+self.addEventListener("message", (e) => {
+  if (e.data?.type !== "keep" || !Array.isArray(e.data.urls)) return;
+  const urls = e.data.urls.map((u) => { try { return new URL(u, self.location.href); } catch { return null; } }).filter((u) => u && own(u));
+  e.waitUntil(caches.open(CACHE).then((c) => Promise.all(urls.map((u) => c.match(u).then((hit) => hit || c.add(u)).catch(() => {})))));
 });
 
 self.addEventListener("activate", (e) => {
@@ -23,7 +36,7 @@ self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin || SKIP.test(url.pathname) || req.headers.has("range")) return;
+  if (!own(url) || req.headers.has("range")) return;
   const nav = req.mode === "navigate";
   e.respondWith(fetch(req).then((res) => {
     if (res.ok && res.type === "basic") {

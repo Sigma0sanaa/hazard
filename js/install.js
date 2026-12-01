@@ -21,6 +21,12 @@ export function installWay({ standalone = false, hasPrompt = false, ua = "", tou
   return null;
 }
 
+/** The scripts and styles this page has loaded (the worker keeps the app's own and ignores the rest). */
+function loadedFiles() {
+  const urls = (performance.getEntriesByType?.("resource") ?? []).filter((r) => /^(script|link|css|other)$/.test(r.initiatorType)).map((r) => r.name);
+  return [...new Set([...urls, ...[...document.querySelectorAll("script[src], link[rel=stylesheet]")].map((n) => n.src || n.href)])];
+}
+
 function isStandalone() {
   return installed || window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
 }
@@ -37,7 +43,10 @@ export function initInstall(changed) {
   window.addEventListener("appinstalled", () => { installed = true; deferred = null; onChange(); });
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     // after the page has loaded, so the map and its data come first on a slow connection
-    const go = () => navigator.serviceWorker.register("sw.js").catch(() => { /* no app install, the site works as before */ });
+    const go = () => navigator.serviceWorker.register("sw.js")
+      .then(() => navigator.serviceWorker.ready)
+      .then((reg) => reg.active?.postMessage({ type: "keep", urls: loadedFiles() }))
+      .catch(() => { /* no app install, the site works as before */ });
     if (document.readyState === "complete") go(); else window.addEventListener("load", go, { once: true });
   }
 }
