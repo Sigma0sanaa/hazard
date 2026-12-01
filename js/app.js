@@ -15,6 +15,7 @@ import { createRiskLayer } from "./riskmap.js";
 import { initRectDraw } from "./rectdraw.js";
 import { createCropPanel } from "./crop/panel.js";
 import { openField3d } from "./crop/field3d.js";
+import { createHelper } from "./crop/helper.js";
 import { addDays, initDateBar } from "./datebar.js";
 import { enhanceDateFields } from "./calendar.js";
 import { boxCells, cellsLevel } from "./stats.js";
@@ -579,6 +580,7 @@ async function toggleCrop() {
   renderScreen();
   await state.cropPanel.setDay(state.date);
   await state.cropPanel.open();
+  if (state.crop) state.cropHelper.show();
 }
 function leaveCrop() {
   if (!state.crop) return;
@@ -587,6 +589,7 @@ function leaveCrop() {
   state.detailBase?.remove();
   state.map.setMaxZoom(MAP_MAX_ZOOM.hazard); // zooms back out if the field was closer than that
   $("crop-app").hidden = true;
+  state.cropHelper.hide();
   state.cropPanel.close();
   renderScreen();
 }
@@ -847,7 +850,9 @@ async function boot() {
   state.rect = initRectDraw(state.map, { onDone: onBox, onMode: renderRail, isBlocked: () => $("dlg").open || $("gate").open });
   state.viewer = createViewer({ t });
   state.cropPanel = createCropPanel({ map: state.map, root: $("crop-app"), getLang: () => state.lang, busy,
-    open3d: (f, pass, id) => openField3d(f, pass, id, { lang: state.lang }) });
+    open3d: (f, pass, id) => openField3d(f, pass, id, { lang: state.lang }), onState: () => state.cropHelper?.update(state.cropPanel.context()) });
+  // the little helper of the crop section: explains the screen, answers questions, keeps clear of the results
+  state.cropHelper = createHelper({ getLang: () => state.lang, getContext: () => state.cropPanel.context(), focusRect: () => state.cropPanel.focusRect(), map: state.map });
   // a finished check is shown alone: the nationwide layer would cover it, and the switch brings it back
   const resultReady = () => {
     state.downloads?.refresh();

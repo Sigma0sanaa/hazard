@@ -1,8 +1,10 @@
 /* Words of the crop section, in Mongolian and English. */
 export const CT = {
   mn: {
-    title: "Миний талбайнууд", add: "+ Талбай нэмэх", add_here: "Миний байршил", add_draw: "Зурах", add_file: "Файлаас",
-    export: "Файл болгон татах", import: "Файлаас оруулах", empty: "Талбай алга. «Талбай нэмэх»-ээр эхэлнэ үү: талбай дээрээ байвал «Миний байршил», эсвэл газрын зураг дээр зурна.",
+    title: "Миний талбайнууд", add: "+ Талбай нэмэх", add_title: "Талбай нэмэх", add_draw_map: "Газрын зураг дээр зурах",
+    add_draw_d: "Газрын зургийг томруулж, талбайн булан бүр дээр товшино.", add_here_d: "Талбай дээрээ байвал утасны байршлаар тийш нь аваачна, дараа нь хилийг нь зурна.",
+    add_file_d: "GeoJSON эсвэл KML (Google Earth, QGIS, ArcGIS).", show_all: "Бүгдийг газрын зураг дээр харах", add_here: "Миний байршил", add_draw: "Зурах", add_file: "Файлаас",
+    export: "Файл болгон татах", import: "Файлаас оруулах", empty: "Талбай алга. Дээрх «Талбай нэмэх»-ээс аль нэг аргыг сонгож эхэлнэ үү.",
     only_here: "Талбайнууд зөвхөн энэ төхөөрөмжийн хөтчид хадгалагдана. Өөр төхөөрөмжид шилжүүлэхдээ «Файл болгон татах».",
     draw_help: "Талбайн булан бүр дээр товшино. Сүүлийн цэгийг эхний цэгт ойртуулахад соронз шиг наалдана: тэнд товшвол талбай хаагдана. Давхар товшиж эсвэл «Дуусгах» дарж ч хааж болно. Backspace: сүүлийн буланг буцаах, Esc: цуцлах.", finish: "Дуусгах", cancel: "Цуцлах",
     undo: "↶ Буцаах", redraw: "Дахин зурах", shrink: "10 000 га болгож багасгах", draw_stat: "{n} булан · {ha} га", draw_snap: "Эхний цэгт наалдлаа: товшвол талбай хаагдана.",
@@ -51,8 +53,10 @@ export const CT = {
     src: "Sentinel-2 L2A (ESA/Copernicus), Planetary Computer-оор. Үүлийг талбай доторх SCL-ээр хассан.",
   },
   en: {
-    title: "My fields", add: "+ Add a field", add_here: "Where I am", add_draw: "Draw", add_file: "From a file",
-    export: "Download as a file", import: "Load from a file", empty: "No fields yet. Start with “Add a field”: “Where I am” if you stand in it, or draw it on the map.",
+    title: "My fields", add: "+ Add a field", add_title: "Add a field", add_draw_map: "Draw on the map",
+    add_draw_d: "Zoom in and tap each corner of the field.", add_here_d: "Standing in the field? Your phone's location takes you there to draw it.",
+    add_file_d: "GeoJSON or KML (Google Earth, QGIS, ArcGIS).", show_all: "Show all on the map", add_here: "Where I am", add_draw: "Draw", add_file: "From a file",
+    export: "Download as a file", import: "Load from a file", empty: "No fields yet. Pick one of the ways under “Add a field” above.",
     only_here: "Fields are kept only in this device's browser. To move them, use “Download as a file”.",
     draw_help: "Tap each corner of the field. Bring the last point near the first and it snaps to it: tap there to close the field. Double-tap or “Finish” closes it too. Backspace takes the last corner back, Esc cancels.", finish: "Finish", cancel: "Cancel",
     undo: "↶ Undo", redraw: "Draw again", shrink: "Shrink to 10 000 ha", draw_stat: "{n} corners · {ha} ha", draw_snap: "Snapped to the first point: tap to close the field.",
