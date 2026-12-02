@@ -5,7 +5,7 @@
  *
  * Three states: "min" (the sprout alone, a dot when it has something new), "tip" (a short bubble beside it) and "open"
  * (the chat). A modal window (the weather) makes the rest of the page inert, so while one is open the helper moves into
- * it and comes back out when it closes. */
+ * it and comes back out when it closes. While a field is drawn on a phone it keeps quiet (`quiet`): tips only light the dot. */
 import { el } from "../dom.js";
 import { adviceFor, answer, chipsFor, tipFor, windowTip } from "./helper_brain.js";
 import { fitFirst } from "./helper_place.js";
@@ -147,7 +147,7 @@ export function createHelper({ getLang, getContext = () => null, focusRect = () 
   function offer(m, { force = false } = {}) {
     if (!m || !push(m)) return;
     if (st.mode === "open") return;
-    if (!st.auto && !force) { st.unread = true; dot.hidden = false; return; }
+    if (st.quiet || (!st.auto && !force)) { st.unread = true; dot.hidden = false; return; }
     showTip(m);
   }
   function showTip(m) {
@@ -330,6 +330,12 @@ export function createHelper({ getLang, getContext = () => null, focusRect = () 
       st.key = key;
       clearTimeout(st.keyTimer);
       st.keyTimer = setTimeout(screenTip, 900);
+    },
+    /** Quiet: no bubble of its own accord, only the dot (a field being drawn on a phone needs all the map). A bubble
+     * already out folds back to the sprout; a tap on the sprout still opens the chat. */
+    quiet(on) {
+      st.quiet = Boolean(on);
+      if (st.quiet && st.mode === "tip") { st.unread = true; setMode("min"); }
     },
     /** What to do now, asked from outside (a button). */
     advise() { push(adviceFor(getContext(), getLang())); setMode("open"); },

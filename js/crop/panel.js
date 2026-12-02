@@ -32,6 +32,13 @@ const paletteOf = (id) => (id === "mndwi" || id === "ndwi" || id === "ndmi" ? PA
 /** The season a day belongs to: April to October of its year; January to March still show last year's season. */
 export const seasonYear = (day) => (Number(day.slice(5, 7)) >= 4 ? Number(day.slice(0, 4)) : Number(day.slice(0, 4)) - 1);
 
+/** A screen too small to draw beside the whole panel: a phone held either way. While drawing there the panel shrinks to
+ * a short line and its buttons, and the rest of the page steps aside (css/crop.css, js/app.js syncCropDrawing). */
+export const DRAW_COMPACT = "(max-width: 720px), (max-height: 520px)";
+export const drawCompact = (env = globalThis) => Boolean(env.matchMedia?.(DRAW_COMPACT)?.matches);
+/** Below this zoom a tap is far wider than a field: the drawing asks to zoom in first. */
+export const DRAW_MIN_ZOOM = 12;
+
 export function createCropPanel({ map, root, getLang, store = createStore(), busy = () => {}, onClose = () => {}, open3d = null, onState = () => {} }) {
   const L = window.L;
   const T = () => CT[getLang()] ?? CT.mn;
@@ -50,6 +57,9 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     areaHa: ringHa, maxHa: FIELD.maxKm2 * 100,
   });
   let drawEls = null; // the status line and finish button of the drawing view, rewritten as the pointer moves
+  map.on("zoomend", () => drawStatus()); // the line asks to zoom in until the map is close enough
+  // a phone turned on its side may change between the short and the full drawing view
+  window.matchMedia?.(DRAW_COMPACT)?.addEventListener?.("change", () => { if (st.view === "draw") render(); });
   const current = () => st.fields.find((f) => f.id === st.id) ?? null;
   const guard = createGuard(() => [st.id, st.tab, st.layer === "index" ? st.indexId : "x:" + st.layer, st.day, yearNow()]);
   const summaries = new Map(); // field id -> { ix, day, mean, date, delta, at } for the list, of the day it was made for
@@ -224,9 +234,11 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     const text = d.mode === "edit" ? fill(d.big ? t.edit_big : t.edit_ok, { ha: haText(d.ha) })
       : d.snapped ? t.draw_snap
       : d.big ? fill(t.draw_big, { ha: haText(d.ha) })
-      : d.corners ? fill(t.draw_stat, { n: d.corners, ha: haText(d.ha) }) : "";
+      : d.corners ? fill(t.draw_stat, { n: d.corners, ha: haText(d.ha) })
+      : map.getZoom() < DRAW_MIN_ZOOM ? t.draw_zoom : "";
     drawEls.status.textContent = text;
-    drawEls.status.className = "note crop-draw-stat" + (d.big ? " warn" : d.snapped ? " ok" : "");
+    const far = d.mode === "draw" && !d.corners && map.getZoom() < DRAW_MIN_ZOOM;
+    drawEls.status.className = "note crop-draw-stat" + (d.big || far ? " warn" : d.snapped ? " ok" : "");
     drawEls.finish.disabled = d.mode === "edit" ? d.big : d.corners < 3;
     if (drawEls.undo) drawEls.undo.disabled = !d.corners;
   }
@@ -235,8 +247,10 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
   function shrinkField() {
     const r = draw.shrink();
     if (!r) return;
-    const side = root.closest(".side") ?? root, right = Math.max(0, side.getBoundingClientRect().right);
-    map.fitBounds(L.latLngBounds(r), { paddingTopLeft: [right + 30, 80], paddingBottomRight: [80, 150] });
+    const side = (root.closest(".side") ?? root).getBoundingClientRect();
+    // on a phone the panel is a strip across the top: the field goes below it, not beside it
+    map.fitBounds(L.latLngBounds(r), drawCompact() ? { paddingTopLeft: [30, Math.max(0, side.bottom) + 30], paddingBottomRight: [30, 90] }
+      : { paddingTopLeft: [Math.max(0, side.right) + 30, 80], paddingBottomRight: [80, 150] });
   }
 
   function drawView() {
@@ -247,16 +261,17 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
       finish: el("button", { type: "button", class: "btn", text: t.finish, onclick: () => draw.finish() }),
       undo: editing ? null : el("button", { type: "button", class: "btn", text: t.undo, title: "Backspace", onclick: () => draw.undo() }),
     };
-    const out = [
-      el("p", { class: "note", text: editing ? t.edit_help : t.draw_help }),
-      drawEls.status,
-      el("p", { class: "note small", text: t.day_hint }),
-      el("div", { class: "crop-row" },
-        drawEls.finish,
-        editing ? el("button", { type: "button", class: "btn", text: t.redraw, onclick: () => draw.redraw() }) : drawEls.undo,
-        editing ? el("button", { type: "button", class: "btn", text: t.shrink, onclick: shrinkField }) : null,
-        el("button", { type: "button", class: "btn", text: t.cancel, onclick: cancel })),
-    ];
+    const help = el("p", { class: "note", text: editing ? t.edit_help : t.draw_help }), day = el("p", { class: "note small", text: t.day_hint });
+    const row = el("div", { class: "crop-row" },
+      drawEls.finish,
+      editing ? el("button", { type: "button", class: "btn", text: t.redraw, onclick: () => draw.redraw() }) : drawEls.undo,
+      editing ? el("button", { type: "button", class: "btn", text: t.shrink, onclick: shrinkField }) : null,
+      el("button", { type: "button", class: "btn", text: t.cancel, onclick: cancel }));
+    // on a phone: one short line, the status and the buttons; the full help folds away under them
+    const out = drawCompact()
+      ? [el("p", { class: "note crop-draw-short", text: editing ? t.edit_short : t.draw_short }), drawEls.status, row,
+        el("details", { class: "fold crop-draw-more" }, el("summary", { text: t.draw_more }), help, day)]
+      : [help, drawEls.status, day, row];
     queueMicrotask(drawStatus);
     return out;
   }
@@ -755,6 +770,8 @@ export function createCropPanel({ map, root, getLang, store = createStore(), bus
     close() { st.shown = false; st.token++; monToken++; st.mon = null; draw.stop(); outlines.remove(); overlay.remove(); onClose(); },
     render,
     context,
+    /** Whether a field is being drawn or mended on the map. */
+    drawing: () => st.shown && st.view === "draw",
     focusRect,
     /** The day of the date bar; an open field moves to its newest clear image up to that day. */
     async setDay(d) {
