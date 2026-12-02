@@ -163,3 +163,6 @@ body.crop #legend, body.crop #t-view, body.crop #modes, body.crop #soum-box, bod
 .hp.dragging, .hp.dragging * { cursor: grabbing !important; user-select: none; }
 .hp.dragging .hp-ava svg { animation: none; transform: scale(1.08) rotate(-4deg); }
 .hp-msg p + p { margin-top: 5px; }
+/* the tone of a helper message shows in its headline's colour, not in emoji */
+.hp-msg.warn > b { color: #ff9a8a; }
+.hp-msg.ok > b { color: #9bdc8c; }
