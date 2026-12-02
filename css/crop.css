@@ -49,6 +49,11 @@ body.crop #legend, body.crop #t-view, body.crop #modes, body.crop #soum-box, bod
 .crop3d-view { position: relative; flex: 1; min-height: 0; border-radius: 10px; overflow: hidden; background: #0b0f13; }
 .crop3d-view canvas { width: 100% !important; height: 100% !important; display: block; }
 .crop3d .note { margin: 4px 0 0; }
+.crop3d-steps { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; padding: 10px 14px; pointer-events: none; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #8a939c; }
+.crop3d-steps p { margin: 0; animation: crop3d-blink 1.2s ease-in-out infinite; }
+.crop3d-steps p.done { opacity: .55; animation: none; }
+@keyframes crop3d-blink { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .crop3d-steps p { animation: none; } }
 .crop-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
 .crop-pt { background: none; border: 0; box-shadow: none; color: #111; font: 700 10px/1 system-ui; padding: 0; }
 .crop-pt::before { display: none; }
