@@ -166,3 +166,16 @@ body.crop #legend, body.crop #t-view, body.crop #modes, body.crop #soum-box, bod
 /* the tone of a helper message shows in its headline's colour, not in emoji */
 .hp-msg.warn > b { color: #ff9a8a; }
 .hp-msg.ok > b { color: #9bdc8c; }
+
+/* drawing a field on a phone (js/app.js syncCropDrawing; the class is only set on a small screen): the map is the work.
+ * The hazard bar, the buttons on the right, the notice and the legend step aside, the day picker folds to its small
+ * button, and the panel becomes a short strip across the top: one line of help, the status and the buttons. */
+body.crop-drawing .hazbar, body.crop-drawing .rail, body.crop-drawing #notice, body.crop-drawing #legend, body.crop-drawing .side-top { display: none; }
+body.crop-drawing .side { top: calc(8px + env(safe-area-inset-top, 0px)); left: 8px; right: 8px; width: auto; max-height: 45dvh; padding: 8px 10px; border-radius: 14px; }
+body.crop-drawing .crop-app .crop-msg { margin: 0 0 4px; }
+body.crop-drawing .crop-app .crop-row { margin: 4px 0 2px; }
+body.crop-drawing .crop-app .crop-row .btn { padding: 9px 8px; font-size: 13px; } /* a finger needs a bigger button */
+.crop-draw-short { margin: 0 0 2px; font-size: 12.5px; }
+body.crop-drawing .crop-draw-stat:empty { display: none; }
+.crop-draw-more { margin: 4px 0 0; }
+.crop-draw-more summary { font-size: 12px; color: var(--ink2); cursor: pointer; }

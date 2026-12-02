@@ -13,7 +13,7 @@ import { campsInside, loadCamps } from "./camps.js";
 import { initDownloads } from "./downloads.js";
 import { createRiskLayer } from "./riskmap.js";
 import { initRectDraw } from "./rectdraw.js";
-import { createCropPanel } from "./crop/panel.js";
+import { createCropPanel, drawCompact } from "./crop/panel.js";
 import { openField3d } from "./crop/field3d.js";
 import { createHelper } from "./crop/helper.js";
 import { addDays, initDateBar } from "./datebar.js";
@@ -659,6 +659,19 @@ async function toggleCrop() {
   await state.cropPanel.open();
   if (state.crop) state.cropHelper.show();
 }
+/** Drawing a field on a phone needs the whole map. While it lasts, the hazard bar, the buttons on the right, the notice
+ * and the helper's bubbles step aside (css/crop.css) and the day picker folds; all come back as they were when the field
+ * is closed or the drawing cancelled. The day picker can still be unfolded meanwhile with its own button. */
+let foldBeforeDraw = null; // the day picker's fold before the drawing folded it
+function syncCropDrawing() {
+  const on = Boolean(state.crop && state.cropPanel?.drawing() && drawCompact());
+  if (on === document.body.classList.contains("crop-drawing")) return;
+  document.body.classList.toggle("crop-drawing", on);
+  state.cropHelper?.quiet(on);
+  if (on) { foldBeforeDraw = state.dateFolded; state.dateFolded = true; }
+  else if (foldBeforeDraw !== null) { state.dateFolded = foldBeforeDraw; foldBeforeDraw = null; store.set("hw.datefold", state.dateFolded ? "1" : "0"); }
+  renderDateFold();
+}
 function leaveCrop() {
   if (!state.crop) return;
   state.crop = false;
@@ -668,6 +681,7 @@ function leaveCrop() {
   $("crop-app").hidden = true;
   state.cropHelper.hide();
   state.cropPanel.close();
+  syncCropDrawing();
   renderScreen();
 }
 
@@ -929,7 +943,7 @@ async function boot() {
   state.rect = initRectDraw(state.map, { onDone: onBox, onMode: renderRail, isBlocked: () => $("dlg").open || $("gate").open });
   state.viewer = createViewer({ t });
   state.cropPanel = createCropPanel({ map: state.map, root: $("crop-app"), getLang: () => state.lang, busy,
-    open3d: (f, pass, id) => openField3d(f, pass, id, { lang: state.lang }), onState: () => state.cropHelper?.update(state.cropPanel.context()) });
+    open3d: (f, pass, id) => openField3d(f, pass, id, { lang: state.lang }), onState: () => { syncCropDrawing(); state.cropHelper?.update(state.cropPanel.context()); } });
   // the little helper of the crop section: explains the screen, answers questions, keeps clear of the results
   state.cropHelper = createHelper({ getLang: () => state.lang, getContext: () => state.cropPanel.context(), focusRect: () => state.cropPanel.focusRect(), map: state.map });
   // a finished check is shown alone: the nationwide layer would cover it, and the switch brings it back
