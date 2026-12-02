@@ -40,15 +40,15 @@ export function check() {
       ix: { id: "ndvi", range: [-0.2, 1] }, stats: { mean: 0.72, median: 0.74, p10: 0.3, p90: 0.85, n: 900 }, delta: -0.08, prevDate: "2026-07-10",
       latest: { date: "2026-07-20", cloud: 0 }, weather: { rain7: 1, rain30: 20 } };
     const tip = tipFor(ctx, lang);
-    yes(`${lang}: a fall is a red warning that names the size`, tip.tone === "warn" && tip.title.startsWith("🔴") && text(tip).includes("0.08"));
-    yes(`${lang}: a verdict, then what it shows, means and what to do`, tip.lines[0].startsWith("👀") && tip.lines[1].startsWith("💡") && tip.lines[2].startsWith("👉"));
+    yes(`${lang}: a fall is a red warning that names the size`, tip.tone === "warn" && /муудсан|suffering/.test(tip.title) && text(tip).includes("0.08"));
+    yes(`${lang}: a verdict, then what it shows, means and what to do`, tip.lines.length >= 3 && tip.lines[0].includes("0.72") && /Өөрчлөлт|Change/.test(tip.lines[2]));
     const flat = tipFor({ ...ctx, delta: 0.005 }, lang);
-    yes(`${lang}: NDVI in plain words by the USGS bands`, flat.title.startsWith("🟡") && /өтгөн, сайн|Dense, healthy/.test(text(flat)));
+    yes(`${lang}: NDVI in plain words by the USGS bands`, /Тогтвортой|Steady/.test(flat.title) && /өтгөн, сайн|Dense, healthy/.test(text(flat)));
     yes(`${lang}: an uneven field is pointed out`, /сул байна|weak/.test(text(flat)));
     const peak = tipFor({ ...ctx, delta: null, stats: { ...ctx.stats, mean: 0.4 }, peak: { mean: 0.8, date: "2026-07-01" } }, lang);
     yes(`${lang}: the number against this year's peak`, text(peak).includes("50%") && text(peak).includes("0.80"));
     const off = tipFor({ ...ctx, day: "2026-12-01", today: "2026-12-01", latest: { date: "2026-10-04", cloud: 0 }, ix: { id: "ndre", range: [-0.1, 0.7] }, stats: { mean: 0.16, median: 0.16, p10: 0.1, p90: 0.2 }, delta: null }, lang);
-    yes(`${lang}: off season, low is normal, pick a summer day`, off.title.startsWith("❄️") && /6–8|June–August/.test(text(off)));
+    yes(`${lang}: off season, low is normal, pick a summer day`, /улирал биш|Off season/.test(off.title) && /6–8|June–August/.test(text(off)));
     const old = tipFor({ ...ctx, day: "2026-08-30", today: "2026-08-30" }, lang);
     yes(`${lang}: an old image is flagged`, /41 хоног|41 days/.test(text(old)));
     const adv = adviceFor(ctx, lang);
@@ -64,6 +64,15 @@ export function check() {
     yes(`${lang}: an unknown question says so`, answer("qwerty zzz", ctx, lang).lines.length > 0 && topicOf("qwerty zzz") === null);
     yes(`${lang}: the weather window gets advice`, windowTip("weather", { forecast: null }, lang) !== null);
   }
+  // no emoji anywhere: a screenful of them tires the eye (the farmer's ask, 2026-12-02)
+  const emoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B50}\u{2139}]/u;
+  const fv = { view: "field", day: "2026-07-20", today: "2026-07-22", field: { name: "A", crop: "wheat" }, tab: "index", layer: "index", ix: { id: "ndvi", range: [-0.2, 1] }, stats: { mean: 0.5, p10: 0.2, p90: 0.8 }, delta: -0.1, latest: { date: "2026-07-20", cloud: 20 } };
+  const all = ["mn", "en"].flatMap((l) => [
+    tipFor({ view: "list", fields: [] }, l), tipFor({ view: "list", fields: [{ name: "A", trend: "down" }], day: "2026-07-01" }, l), tipFor({ view: "draw", draw: { corners: 1 } }, l), tipFor({ view: "form" }, l),
+    tipFor(fv, l), tipFor({ ...fv, tab: "change", change: { mean: -0.1, prev: "2026-07-01" } }, l), tipFor({ ...fv, tab: "wet", wet: { mean: 20 } }, l), tipFor({ ...fv, day: "2026-12-01" }, l),
+    adviceFor(fv, l), adviceFor({ view: "list", fields: [] }, l), windowTip("weather", { forecast: { hours: [{ time: "2026-07-21T05:00", wind: { speed: 2 }, rain: 0 }], days: [{ date: "2026-07-21", tmin: -1, rain: 3, wind: 12 }] } }, l), windowTip("layers", null, l),
+    ...["a", "ndvi", "change", "wet", "cloud", "season", "prod", "sample", "weather", "soil", "add", "file", "watch", "move", "3d", "date", "privacy", "hello", "thanks", "zzz"].map((q) => answer(q, null, l))]);
+  yes("no emoji in anything the helper says", all.every((m) => !emoji.test(text(m))));
   yes("topics: Mongolian questions", topicOf("NDRE гэж юу вэ?") === "ndre" && topicOf("Юу хийвэл зүгээр вэ?") === "advice" && topicOf("Энэ утга юу гэсэн үг вэ?") === "result"
     && topicOf("Талбай яаж нэмэх вэ?") === "add" && topicOf("салхи хэд вэ") === "weather" && topicOf("Талбайн өнгө юуг заадаг вэ?") === "watch");
   yes("topics: English questions", topicOf("What is MSAVI2?") === "msavi2" && topicOf("when can I spray") === "weather" && topicOf("Where are fields stored?") === "privacy");
