@@ -19,7 +19,7 @@ test("manifest has what Chrome, Edge and Android need to install", () => {
   const m = JSON.parse(read("manifest.webmanifest"));
   assert.equal(m.name, "San Satellite");
   assert.equal(m.short_name, "San Satellite");
-  assert.equal(m.start_url, "./"); // relative: the site lives at /hazard/ on GitHub Pages and at / on Vercel
+  assert.equal(m.start_url, "./"); // relative: the site lives at /hazard/ on GitHub Pages
   assert.equal(m.scope, "./");
   assert.ok(["standalone", "fullscreen", "minimal-ui"].includes(m.display));
   const sizes = m.icons.filter((i) => i.type === "image/png").map((i) => i.sizes);
@@ -40,10 +40,10 @@ test("the maskable icon keeps every drawn point inside the safe circle (radius 4
   assert.ok(far <= 0.4 * 512, `${far.toFixed(1)} > ${0.4 * 512}`);
 });
 
-test("the page links the manifest and the icons, and both deploys publish them", () => {
+test("the page links the manifest and the icons, and the deploy publishes them", () => {
   const html = read("index.html").toString();
   for (const s of ['rel="manifest" href="manifest.webmanifest"', 'rel="apple-touch-icon" href="icons/apple-touch-icon.png"', 'id="install"']) assert.ok(html.includes(s), s);
-  for (const f of [".github/workflows/pages.yml", "scripts/vercel-build.sh"]) {
+  for (const f of [".github/workflows/pages.yml"]) {
     assert.match(read(f).toString(), /cp -r manifest\.webmanifest sw\.js icons /, f);
   }
 });

@@ -9,7 +9,7 @@
  * Stamped: the styles and scripts index.html loads from css/ and js/, and every relative module import inside js/
  * (static `from "./x.js"` and dynamic `import("../x.js")`). Every file imports a module with the same stamp, so each
  * module is still loaded once. Run on the assembled folder, never on the repository itself:
- *   node scripts/stamp-version.mjs _site <version>      (pages.yml, vercel-build.sh) */
+ *   node scripts/stamp-version.mjs _site <version>      (pages.yml) */
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
